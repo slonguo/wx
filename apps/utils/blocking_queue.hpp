@@ -16,7 +16,6 @@ namespace utils
 // https://stackoverflow.com/questions/19143228/creating-a-standard-map-that-is-thread-safe
 // https://stackoverflow.com/questions/30586932/unable-to-add-elements-to-thread-safe-locking-queue-of-shared-pointers
 
-using std::move;
 using std::scoped_lock;
 using std::unique_lock;
 using std::mutex;
@@ -43,7 +42,7 @@ public:
     {
         unique_lock<mutex_type> lock(mutex_);
         cond_.wait(lock, [this] { return !queue_.empty(); });
-        val = move(queue_.front());
+        val = std::move(queue_.front());
         queue_.pop();
     }
 
@@ -57,7 +56,7 @@ public:
         {
             return false;
         }
-        val = move(queue_.front());
+        val = std::move(queue_.front());
         queue_.pop();
         return true;
     }
@@ -72,7 +71,7 @@ public:
     void push(value_type &&val)
     {
         scoped_lock<mutex_type> lock(mutex_);
-        queue_.push(move(val));
+        queue_.push(std::move(val));
         cond_.notify_one();
     }
 

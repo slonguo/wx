@@ -98,7 +98,9 @@ inline std::string b64_encode(const std::string &s)
 		if (i + 1 < s.size()) r.push_back(lookup[n2]);
 		if (i + 2 < s.size()) r.push_back(lookup[n3]);
 	}
-	for (int i = 0; i < (3 - s.size() % 3) % 3; i++)
+	// trailing '=' padding: (3 - size%3) % 3 of them. size_t throughout - the
+	// loop counter used to be an int compared against a size_t expression
+	for (size_t i = 0, pad = (3 - s.size() % 3) % 3; i < pad; i++)
 		r.push_back('=');
 	return r;
 }
@@ -128,9 +130,8 @@ inline std::string b64_decode(const std::string &s)
 	if (!s.size()) return r;
 	if (s.size() % 4)
 		throw std::runtime_error("Invalid base64 data size");
-	size_t pad = 0;
-	if (s[s.size() - 1] == '=') pad++;
-	if (s[s.size() - 2] == '=') pad++;
+	// padding needs no separate count: the loop below checks s[i+2]/s[i+3]
+	// against '=' directly, so the old `pad` tally was dead (and set-but-unused)
 
 	r.reserve(s.size() * 3 / 4 + 3);
 	for (size_t i = 0; i < s.size(); i += 4) {

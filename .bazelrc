@@ -7,6 +7,15 @@ build --action_env=CC=clang
 # C++23 (was: --cxxopt='-std=c++17' passed from the Makefile)
 build --cxxopt=-std=c++23
 
+# Warnings. Clang enables only a small default set, and the project never
+# turned on more; -Wall -Wextra immediately found a real sign-compare bug
+# (utils::randGen looping an int against a size_t) plus a handful of ignored
+# [[nodiscard]] gRPC/protobuf statuses. The tree is expected to stay clean.
+# Use --config=werror to make that enforced (that is what CI runs).
+build --cxxopt=-Wall
+build --cxxopt=-Wextra
+build:werror --cxxopt=-Werror
+
 # mysqlplus.h does `#include <mysql.h>`, which is not on clang's default
 # search path: MariaDB Connector/C headers live in /usr/include/mysql.
 # The include path is set globally because cc_library `copts` do not
