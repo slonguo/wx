@@ -16,6 +16,43 @@ build --cxxopt=-Wall
 build --cxxopt=-Wextra
 build:werror --cxxopt=-Werror
 
+# Sanitizers: make test-san / make test-asan / make test-tsan.
+#
+# UBSan is the workhorse and runs over the whole suite. It is what found
+# SetKickMode being handed an out-of-range enum value ("load of value 4242,
+# which is not a valid value for type 'KickMode'"), and earlier the negative
+# lookup-table index in bin2ascii.
+build:san --cache_test_results=no
+build:san --strip=never
+build:san --copt=-fsanitize=undefined
+build:san --copt=-fno-omit-frame-pointer
+build:san --copt=-g
+build:san --linkopt=-fsanitize=undefined
+test:san --test_env=UBSAN_OPTIONS=print_stacktrace=1
+
+# ASan covers the hand-written parsing and buffer code, but *not* the targets
+# that link the prebuilt system protobuf: libprotobuf's table-based TcParser
+# segfaults under ASan's shadow memory when the library itself is not
+# instrumented, so the protobuf/gRPC-linked tests cannot run this way until
+# protobuf is built from source with the same sanitizer. `make test-asan`
+# therefore names the pure-logic targets.
+build:asan --cache_test_results=no
+build:asan --strip=never
+build:asan --copt=-fsanitize=address
+build:asan --copt=-fno-omit-frame-pointer
+build:asan --copt=-g
+build:asan --linkopt=-fsanitize=address
+test:asan --test_env=ASAN_OPTIONS=detect_leaks=1:abort_on_error=1
+
+# ThreadSanitizer for the lock-guarded state (Config, Hub, ConnPool,
+# BlockingQueue). Not part of the default test run: it is slow, and it is
+# only meaningful against the code paths the concurrency tests exercise.
+build:tsan --cache_test_results=no
+build:tsan --strip=never
+build:tsan --copt=-fsanitize=thread
+build:tsan --copt=-g
+build:tsan --linkopt=-fsanitize=thread
+
 # mysqlplus.h does `#include <mysql.h>`, which is not on clang's default
 # search path: MariaDB Connector/C headers live in /usr/include/mysql.
 # The include path is set globally because cc_library `copts` do not
