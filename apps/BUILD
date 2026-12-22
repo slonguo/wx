@@ -205,6 +205,29 @@ cc_test(
 )
 
 cc_test(
+    name = "blocking_queue_test",
+    srcs = ["tests/blocking_queue_test.cc"],
+    deps = [
+        ":utils_blocking_queue",
+        "//third_party:gtest",
+        "//third_party:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "defs_test",
+    srcs = ["tests/defs_test.cc"],
+    deps = [
+        ":3rd_json",
+        ":3rd_magic_enum",
+        ":login_defs",
+        "//apis:loginpb",
+        "//third_party:gtest",
+        "//third_party:gtest_main",
+    ],
+)
+
+cc_test(
     name = "config_test",
     srcs = ["tests/config_test.cc"],
     data = ["//confs:server.json"],
@@ -213,6 +236,35 @@ cc_test(
         ":3rd_loguru",
         ":3rd_mysqlplus",
         ":login_config",
+        "//third_party:gtest",
+        "//third_party:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "proto_helper_test",
+    srcs = ["tests/proto_helper_test.cc"],
+    deps = [
+        ":3rd_json",
+        ":3rd_md5",
+        ":login_defs",
+        ":login_proto_helper",
+        ":login_session",
+        ":utils_strings",
+        "//apis:loginpb",
+        "//third_party:gtest",
+        "//third_party:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "hub_test",
+    srcs = ["tests/hub_test.cc"],
+    deps = [
+        ":login_defs",
+        ":login_hub",
+        ":utils_blocking_queue",
+        "//apis:loginpb",
         "//third_party:gtest",
         "//third_party:gtest_main",
     ],

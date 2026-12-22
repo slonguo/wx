@@ -51,7 +51,9 @@ public:
     // draining after a kick must not evict the newer session's entry
     void DelUserIf(string, shared_ptr<StreamItem>);
 
-private:
+    // public so tests can run against a Hub of their own instead of the
+    // process-wide Instance() (servers built by different tests would
+    // otherwise share mapper_); production code still uses Instance()
     Hub() {}
 
 private:
