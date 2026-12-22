@@ -107,3 +107,19 @@ cc_library(
     linkopts = ["-lmariadb"],
     visibility = ["//visibility:public"],
 )
+
+# GoogleTest from the Arch `gtest` package (same system-library approach as
+# grpc/protobuf above): headers in /usr/include/gtest, libgtest.so and
+# libgtest_main.so. Split in two so a cc_test can either take gtest's main()
+# (gtest_main) or supply its own.
+cc_library(
+    name = "gtest",
+    linkopts = ["-lgtest"],
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
+    name = "gtest_main",
+    linkopts = ["-lgtest_main"],
+    visibility = ["//visibility:public"],
+)
