@@ -7,6 +7,20 @@ build --action_env=CC=clang
 # C++23 (was: --cxxopt='-std=c++17' passed from the Makefile)
 build --cxxopt=-std=c++23
 
+# Parallelism. The Bazel default ("auto") is one action per core, which
+# pins every core of this 16-core machine the moment a build starts. Half
+# the cores loses little wall-clock time on this tree (the critical path
+# is a handful of gRPC-heavy compiles, not throughput) and keeps the
+# machine usable. --local_test_jobs is a separate knob: local tests run
+# concurrently regardless of --jobs, and login_service_test alone wants
+# several threads, so cap both. CI passes --config=fullpower: a 4-core
+# runner at half speed just makes every PR wait, and nobody's lap is
+# over the box.
+build --jobs=HOST_CPUS*.5
+test --local_test_jobs=HOST_CPUS*.5
+build:fullpower --jobs=HOST_CPUS
+test:fullpower --local_test_jobs=HOST_CPUS
+
 # Warnings. Clang enables only a small default set, and the project never
 # turned on more; -Wall -Wextra immediately found a real sign-compare bug
 # (utils::randGen looping an int against a size_t) plus a handful of ignored

@@ -27,18 +27,20 @@ jobs:
 
       # -Wall -Wextra are on by default (.bazelrc); this promotes them so a
       # new warning fails the build instead of scrolling past.
+      # --config=fullpower undoes the local thermal cap in .bazelrc: a
+      # runner's cores are made to be used.
       - name: Build (warnings are errors)
-        run: bazel build //... --config=werror
+        run: bazel build //... --config=werror --config=fullpower
 
       - name: Test
-        run: bazel test //... --test_output=errors
+        run: bazel test //... --config=fullpower --test_output=errors
 
       # UndefinedBehaviourSanitizer over the whole suite. It has earned its
       # place: it flagged SetKickMode being handed an out-of-range enum value
       # and, before that, the negative lookup-table index in bin2ascii.
       # (ASan is not run here - see the note in .bazelrc about libprotobuf.)
       - name: Test under UBSan
-        run: bazel test //... --config=san --test_output=errors
+        run: bazel test //... --config=san --config=fullpower --test_output=errors
 
       # No "generated sources are up to date" check: the protobuf/gRPC
       # gencode is produced by Bazel genrules from apis/protocol/** with the
