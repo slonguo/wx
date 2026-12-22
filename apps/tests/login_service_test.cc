@@ -21,6 +21,7 @@ using nlohmann::json;
 using std::string;
 using namespace login;
 using login::tests::kReadTimeout;
+using login::tests::kSettleTimeout;
 using login::tests::LoginServiceTest;
 using login::tests::waitUntil;
 
@@ -129,6 +130,60 @@ TEST_F(LoginServiceTest, RegisterReportsInternalDbErrorWhenTheInsertFails)
     EXPECT_EQ(1, dao_->callCount("AddRegisterInfo"));
 }
 
+TEST_F(LoginServiceTest, RegisterRejectsAnEmptyUserName)
+{
+    // isAlphaNum/isNum are built on all_of, which is vacuously true for "":
+    // without an explicit non-empty check an empty user name sailed past the
+    // Dao's guards ("where user_name = ") and got registered.
+    auto resp = call<RegisterReq, RegisterResp>(
+        [this](grpc::ClientContext *ctx, const RegisterReq &req, RegisterResp *out) {
+            return stub_->Register(ctx, req, out);
+        },
+        makeRegisterReq("", "15512345678"));
+
+    EXPECT_EQ(RespCode::Invalid_Header_Request, codeOf(resp));
+    EXPECT_EQ(0, dao_->callCount("AddRegisterInfo")) << "the empty name reached the database";
+}
+
+TEST_F(LoginServiceTest, RegisterRejectsAUserNameBeyondTheSchemaWidth)
+{
+    // user_name is varchar(16) in every table (confs/login_db.sql)
+    const string tooLong = utils::randGenAlpha(17);
+    auto resp = call<RegisterReq, RegisterResp>(
+        [this](grpc::ClientContext *ctx, const RegisterReq &req, RegisterResp *out) {
+            return stub_->Register(ctx, req, out);
+        },
+        makeRegisterReq(tooLong, "15512345678"));
+
+    EXPECT_EQ(RespCode::Invalid_Header_Request, codeOf(resp));
+    EXPECT_EQ(0, dao_->callCount("AddRegisterInfo"));
+
+    // one character shorter is accepted, so this is a bound and not a typo
+    auto ok = call<RegisterReq, RegisterResp>(
+        [this](grpc::ClientContext *ctx, const RegisterReq &req, RegisterResp *out) {
+            return stub_->Register(ctx, req, out);
+        },
+        makeRegisterReq(tooLong.substr(0, 16), "15512345678"));
+    EXPECT_EQ(RespCode::OK, codeOf(ok));
+}
+
+TEST_F(LoginServiceTest, RegisterRejectsAMalformedPhoneNumber)
+{
+    // phone_number is char(11), 86-country numbers only, and the Dao splices
+    // it straight into SQL text after an isNum() check
+    for (const string &bad : {string(""), string("1551234567"), string("155123456789"), string("1551234567a")})
+    {
+        auto resp = call<RegisterReq, RegisterResp>(
+            [this](grpc::ClientContext *ctx, const RegisterReq &req, RegisterResp *out) {
+                return stub_->Register(ctx, req, out);
+            },
+            makeRegisterReq("alex", bad));
+
+        EXPECT_EQ(RespCode::Invalid_Header_Request, codeOf(resp)) << "accepted phone: " << bad;
+    }
+    EXPECT_EQ(0, dao_->callCount("AddRegisterInfo"));
+}
+
 TEST_F(LoginServiceTest, LoginStreamStartsBasicInfoThenLogoutClosesTheRow)
 {
     registerUser("alex", "15512345678");
@@ -157,6 +212,9 @@ TEST_F(LoginServiceTest, LoginStreamStartsBasicInfoThenLogoutClosesTheRow)
         },
         makeLogoutReq("alex"));
     EXPECT_EQ(RespCode::OK, codeOf(logout));
+    // docs/issues.md issue C: success used to leave the header unset, so the
+    // client saw `{}` and had no message text to work with
+    EXPECT_EQ("ok", logout.header().message());
 
     LoginResp last;
     ASSERT_TRUE(stream.Read(last));
@@ -299,6 +357,61 @@ TEST_F(LoginServiceTest, UpdateBasicInfoWithABadTokenChangesNothing)
     EXPECT_EQ("nick-alex", dao_->basicOf("alex")->userNick);
 }
 
+TEST_F(LoginServiceTest, UpdateBasicInfoForAnUnknownUserReportsUserNotFound)
+{
+    // The UPDATE itself cannot tell "changed" from "no such user" (matching
+    // nothing is still a successful statement), so the service has to check
+    // first - and must not broadcast a change that never landed.
+    auto resp = call<UpdateBasicInfoReq, UpdateBasicInfoResp>(
+        [this](grpc::ClientContext *ctx, const UpdateBasicInfoReq &req, UpdateBasicInfoResp *out) {
+            return stub_->UpdateBasicInfo(ctx, req, out);
+        },
+        makeUpdateReq("nobody", "nick", "avatar"));
+    EXPECT_EQ(RespCode::User_Not_Found, codeOf(resp));
+    EXPECT_EQ("user not found", resp.header().message());
+    EXPECT_EQ(0, dao_->callCount("UpdateUserBasicInfo"));
+    EXPECT_FALSE(dao_->basicOf("nobody").has_value());
+}
+
+TEST_F(LoginServiceTest, FailedUpdateIsReportedInsteadOfBroadcastingIt)
+{
+    registerUser("alex", "15512345678");
+    auto &stream = login(makeLoginReq("alex"));
+    LoginResp first;
+    ASSERT_TRUE(stream.Read(first));
+
+    dao_->setFailUpdateUserBasicInfo(true);
+    auto resp = call<UpdateBasicInfoReq, UpdateBasicInfoResp>(
+        [this](grpc::ClientContext *ctx, const UpdateBasicInfoReq &req, UpdateBasicInfoResp *out) {
+            return stub_->UpdateBasicInfo(ctx, req, out);
+        },
+        makeUpdateReq("alex", "new-nick", "new-avatar"));
+
+    EXPECT_EQ(RespCode::Internal_DB_Error, codeOf(resp));
+    EXPECT_EQ("internal db error", resp.header().message());
+    EXPECT_EQ("nick-alex", dao_->basicOf("alex")->userNick) << "the row kept the new value the db rejected";
+
+    // the peer must not be told about a profile change that did not happen
+    LoginResp pushed;
+    bool ended = false;
+    EXPECT_FALSE(stream.Read(pushed, std::chrono::milliseconds(800), &ended))
+        << "MT_UserInfo was broadcast even though the update failed";
+}
+
+TEST_F(LoginServiceTest, UpdateBasicInfoSuccessCarriesTheHeaderMessage)
+{
+    // docs/issues.md issue C
+    registerUser("alex", "15512345678");
+
+    auto resp = call<UpdateBasicInfoReq, UpdateBasicInfoResp>(
+        [this](grpc::ClientContext *ctx, const UpdateBasicInfoReq &req, UpdateBasicInfoResp *out) {
+            return stub_->UpdateBasicInfo(ctx, req, out);
+        },
+        makeUpdateReq("alex", "new-nick", "new-avatar"));
+    EXPECT_EQ(RespCode::OK, codeOf(resp));
+    EXPECT_EQ("ok", resp.header().message());
+}
+
 TEST_F(LoginServiceTest, BroadcastReachesEveryConnectedUser)
 {
     registerUser("alex", "15512345678");
@@ -430,6 +543,38 @@ TEST_F(LoginServiceTest, AVanishedClientIsReapedWithoutALogout)
     EXPECT_TRUE(waitUntil([this] { return dao_->openLoginRows("alex").empty(); }))
         << "login row left open after the client vanished";
     EXPECT_GE(dao_->callCount("UpdateLogoutInfo"), 1);
+}
+
+TEST_F(LoginServiceTest, ABusyStreamToAVanishedClientIsStillReaped)
+{
+    // The 500 ms cancellation poll only runs when the queue goes quiet. A hub
+    // that keeps handing messages to a session whose client is already gone
+    // therefore kept the handler writing into a dead stream forever: the
+    // timeout branch, and with it IsCancelled/UpdateLogoutInfo/DelUserIf,
+    // was never reached. writer->Write() reports the dead call, and the
+    // cancellation is now polled every iteration.
+    registerUser("alex", "15512345678");
+    auto &stream = login(makeLoginReq("alex"));
+    LoginResp hello;
+    ASSERT_TRUE(stream.Read(hello));
+    ASSERT_EQ(1u, streamCount());
+    ASSERT_EQ(1u, dao_->openLoginRows("alex").size());
+
+    stream.Cancel(); // the client disappears; no Logout ever arrives
+
+    // ...and the hub keeps producing, so a handler that only looked for
+    // cancellation on an empty queue would never get around to looking
+    const auto floodUntil = std::chrono::steady_clock::now() + kSettleTimeout;
+    while (std::chrono::steady_clock::now() < floodUntil && streamCount() != 0)
+    {
+        hub_->Broadcast(std::make_shared<MsgItem>(MsgType::MT_Broadcast, "flood"));
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+
+    EXPECT_TRUE(waitUntil([this] { return streamCount() == 0; }))
+        << "hub entry leaked while the stream kept producing messages";
+    EXPECT_TRUE(waitUntil([this] { return dao_->openLoginRows("alex").empty(); }))
+        << "login row left open while the stream kept producing messages";
 }
 
 TEST_F(LoginServiceTest, DaoExceptionsBecomeInternalInsteadOfKillingTheServer)

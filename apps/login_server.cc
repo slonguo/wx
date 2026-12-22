@@ -62,7 +62,10 @@ int main(int argc, char **argv)
     string configFile = (argc > 1) ? argv[1] : defaultConfigFile;
     if (!Config::Instance().Init(configFile))
     {
-        LOG_F(FATAL, "error in parsing config file:%s", configFile.c_str());
+        // ERROR, not FATAL: loguru's FATAL calls abort(), so a typo in the
+        // config file ended in a core dump instead of the exit code below -
+        // which was unreachable
+        LOG_F(ERROR, "error in parsing config file:%s", configFile.c_str());
         return -1;
     }
 
@@ -76,7 +79,13 @@ int main(int argc, char **argv)
 
     // init db
     auto dbConf = Config::Instance().GetDBConfig();
-    LOG_IF_F(FATAL, !Dao::Instance().Init(dbConf), "db init failed");
+    if (!Dao::Instance().Init(dbConf))
+    {
+        // same reason as above: an unreachable database is a clean startup
+        // failure, not a crash to be triaged
+        LOG_F(ERROR, "db init failed");
+        return -1;
+    }
 
     // start server
     auto svrConf = Config::Instance().GetSvrConfig();

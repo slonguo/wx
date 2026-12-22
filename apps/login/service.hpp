@@ -50,6 +50,12 @@ public:
 private:
     Status doRegister(ServerContext *ctx, const RegisterReq *req, RegisterResp *resp);
     Status doLogin(ServerContext *ctx, const LoginReq *req, ServerWriter<LoginResp> *writer);
+
+    // Best-effort JSON rendering of a message for a log line.
+    // MessageToJsonString is [[nodiscard]] and may fail; a message that will
+    // not serialize must not fail the RPC, and must not silently disappear
+    // from the log either, so fall back to the protobuf debug string.
+    string jsonForLog(const google::protobuf::Message &msg) const;
     Status doUpdateBasicInfo(ServerContext *ctx, const UpdateBasicInfoReq *req, UpdateBasicInfoResp *resp);
     Status doLogout(ServerContext *ctx, const LogoutReq *req, LogoutResp *resp);
     Status doAdminOp(ServerContext *ctx, const AdminReq *req, AdminResp *resp);

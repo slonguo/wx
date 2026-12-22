@@ -44,6 +44,16 @@ LoginServiceImpl::LoginServiceImpl(IDao &dao, Hub &hub)
     options.preserve_proto_field_names = true;
 }
 
+string LoginServiceImpl::jsonForLog(const google::protobuf::Message &msg) const
+{
+    string out;
+    if (!MessageToJsonString(msg, &out, options).ok())
+    {
+        out = msg.DebugString();
+    }
+    return out;
+}
+
 Status LoginServiceImpl::Register(ServerContext *ctx, const RegisterReq *req, RegisterResp *resp)
 {
     return rpcGuard("register", [&] { return doRegister(ctx, req, resp); });
@@ -69,10 +79,9 @@ Status LoginServiceImpl::AdminOp(ServerContext *ctx, const AdminReq *req, AdminR
     return rpcGuard("adminOp", [&] { return doAdminOp(ctx, req, resp); });
 }
 
-Status LoginServiceImpl::doRegister(ServerContext *ctx, const RegisterReq *req, RegisterResp *resp)
+Status LoginServiceImpl::doRegister([[maybe_unused]] ServerContext *ctx, const RegisterReq *req, RegisterResp *resp)
 {
-    string jsonP;
-    MessageToJsonString(*req, &jsonP, options);
+    const string jsonP = jsonForLog(*req);
     LOG_F(INFO, "register request:\n%s", jsonP.c_str());
 
     CommonHeaderResp header;
@@ -105,7 +114,9 @@ Status LoginServiceImpl::doRegister(ServerContext *ctx, const RegisterReq *req, 
         return Status::OK;
     }
 
-    LOG_F(INFO, "phone number %s and user name %s not registered, start registering...", userName.c_str(), phoneNumber.c_str());
+    // the two arguments used to be swapped, so the log read "phone number
+    // <name> and user name <phone>"
+    LOG_F(INFO, "phone number %s and user name %s not registered, start registering...", phoneNumber.c_str(), userName.c_str());
     if (!dao_.AddRegisterInfo(req))
     {
         LOG_F(INFO, "internal db op failed.request:\n%s", jsonP.c_str());
@@ -126,9 +137,15 @@ Status LoginServiceImpl::doRegister(ServerContext *ctx, const RegisterReq *req, 
 
 Status LoginServiceImpl::doLogin(ServerContext *ctx, const LoginReq *req, ServerWriter<LoginResp> *writer)
 {
-    string jsonP;
-    MessageToJsonString(*req, &jsonP, options);
-    LOG_F(INFO, "login request:%s\n", jsonP.c_str());
+    LOG_F(INFO, "login request:%s\n", jsonForLog(*req).c_str());
+
+    // End the call after a single reply. Nothing is registered in the hub
+    // yet at the points below, so a failed write (client already gone) needs
+    // no session cleanup; the push loop further down is the one that does.
+    auto replyAndEnd = [writer](const LoginResp &r) {
+        static_cast<void>(writer->Write(r));
+        return Status::OK;
+    };
 
     auto deviceInfo = req->device_info();
 
@@ -146,8 +163,7 @@ Status LoginServiceImpl::doLogin(ServerContext *ctx, const LoginReq *req, Server
         SetCommonHeaderResp(header, RespCode::Invalid_Header_Request);
         resp.mutable_header()->CopyFrom(header);
 
-        writer->Write(resp);
-        return Status::OK;
+        return replyAndEnd(resp);
     }
 
     string userName = req->header().user_name();
@@ -155,8 +171,7 @@ Status LoginServiceImpl::doLogin(ServerContext *ctx, const LoginReq *req, Server
     {
         SetCommonHeaderResp(header, RespCode::User_Not_Found);
         resp.mutable_header()->CopyFrom(header);
-        writer->Write(resp);
-        return Status::OK;
+        return replyAndEnd(resp);
     }
 
     // if user is already logged in
@@ -181,16 +196,14 @@ Status LoginServiceImpl::doLogin(ServerContext *ctx, const LoginReq *req, Server
                 LOG_F(INFO, "oops, get user last login info failed:%s", userName.c_str());
                 SetCommonHeaderResp(header, RespCode::Internal_DB_Error);
                 resp.mutable_header()->CopyFrom(header);
-                writer->Write(resp);
-                return Status::OK;
+                return replyAndEnd(resp);
             }
 
             // close the kicked session's own row, not whatever row happens
             // to be open for this user name
             dao_.UpdateLogoutInfo(userName, oldStream->SessionId());
 
-            string deviceS;
-            MessageToJsonString(deviceInfo, &deviceS, options);
+            string deviceS = jsonForLog(deviceInfo);
 
             LOG_F(INFO, "kickout resp msg for %s:\n%s", userName.c_str(), deviceS.c_str());
             shared_ptr<MsgItem> pMsg = make_shared<MsgItem>(MsgType::MT_KickedOut, deviceS);
@@ -202,8 +215,7 @@ Status LoginServiceImpl::doLogin(ServerContext *ctx, const LoginReq *req, Server
             LOG_F(INFO, "kick-new mode. under this mode old user persists. new login won't succeed for %s", userName.c_str());
             SetCommonHeaderResp(header, RespCode::User_Already_Logged_In);
             resp.mutable_header()->CopyFrom(header);
-            writer->Write(resp);
-            return Status::OK;
+            return replyAndEnd(resp);
         }
     }
 
@@ -215,8 +227,7 @@ Status LoginServiceImpl::doLogin(ServerContext *ctx, const LoginReq *req, Server
         LOG_F(INFO, "add login info failed for %s", userName.c_str());
         SetCommonHeaderResp(header, RespCode::Internal_DB_Error);
         resp.mutable_header()->CopyFrom(header);
-        writer->Write(resp);
-        return Status::OK;
+        return replyAndEnd(resp);
     }
 
     // make a new stream
@@ -233,19 +244,38 @@ Status LoginServiceImpl::doLogin(ServerContext *ctx, const LoginReq *req, Server
     // and the hub entry, forever)
     constexpr auto kPopTimeout = std::chrono::milliseconds(500);
 
+    // Every exit from the push loop ends this session: close its own login
+    // row and drop the hub entry. DelUserIf compares stream identity, so an
+    // old handler can never evict a newer session's entry.
+    auto endSession = [&](const char *why)
+    {
+        LOG_F(INFO, "ending session for %s: %s", userName.c_str(), why);
+        if (!dao_.UpdateLogoutInfo(userName, userStream->SessionId()))
+        {
+            // nothing else will ever close this row, so make noise about it
+            LOG_F(ERROR, "could not stamp logout_time for %s (row %llu)",
+                  userName.c_str(), static_cast<unsigned long long>(userStream->SessionId()));
+        }
+        hub_.DelUserIf(userName, userStream);
+    };
+
     while (1)
     {
+        // Poll cancellation on every iteration, not only when the queue
+        // happens to go quiet. A hub that keeps delivering to a client that
+        // is already gone used to keep this loop past the timeout branch
+        // forever, so the cleanup below never ran (docs/issues.md issue 3
+        // via a busy stream).
+        if (ctx->IsCancelled())
+        {
+            endSession("client vanished without logout");
+            return Status::OK;
+        }
+
         // optimize: batch send
         shared_ptr<MsgItem> pItem;
         if (!userStream->GetMsgItem(pItem, kPopTimeout))
         {
-            if (ctx->IsCancelled())
-            {
-                LOG_F(INFO, "client for %s vanished without logout, cleaning up stream", userName.c_str());
-                dao_.UpdateLogoutInfo(userName, userStream->SessionId());
-                hub_.DelUserIf(userName, userStream);
-                return Status::OK;
-            }
             continue;
         }
         if (!login::IsValidMsgType(pItem->type))
@@ -265,7 +295,15 @@ Status LoginServiceImpl::doLogin(ServerContext *ctx, const LoginReq *req, Server
         SetCommonHeaderResp(*resp.mutable_header(),
                             isValidLogin ? RespCode::OK : RespCode::User_Logout_Or_Kicked_Out);
         resp.mutable_messages()->Add(std::move(mi));
-        writer->Write(resp);
+
+        if (!writer->Write(resp))
+        {
+            // gRPC reports a dead or cancelled call here. Checking it is what
+            // makes the leak above unreachable: without it a stream that
+            // keeps producing messages never observes the client's death.
+            endSession("write failed, client gone");
+            return Status::OK;
+        }
 
         // user logout/kicked ...
         if (!isValidLogin)
@@ -274,8 +312,7 @@ Status LoginServiceImpl::doLogin(ServerContext *ctx, const LoginReq *req, Server
             LOG_F(INFO, "draining stream for %s", userName.c_str());
 
             // update logout info to db, scoped to this session's row
-            dao_.UpdateLogoutInfo(userName, userStream->SessionId());
-            hub_.DelUserIf(userName, userStream);
+            endSession(pItem->type == MsgType::MT_KickedOut ? "kicked out" : "logged out");
 
             return Status::OK;
         }
@@ -284,8 +321,11 @@ Status LoginServiceImpl::doLogin(ServerContext *ctx, const LoginReq *req, Server
         // in normal cases this won't be executed
         if (userStream.use_count() == 1)
         {
-            // something abnormal
+            // something abnormal. The session must still be closed on the way
+            // out: this used to return straight past the cleanup, leaving the
+            // login row open and the hub entry behind.
             LOG_F(ERROR, "oops!! anomaly captured, user:%s stream use_count == 1", userName.c_str());
+            endSession("stream use_count == 1");
             return Status(grpc::StatusCode::INTERNAL, std::string("old user[" + userName + "] stream not destructed"));
         }
     }
@@ -293,10 +333,9 @@ Status LoginServiceImpl::doLogin(ServerContext *ctx, const LoginReq *req, Server
     return Status::OK;
 }
 
-Status LoginServiceImpl::doUpdateBasicInfo(ServerContext *ctx, const UpdateBasicInfoReq *req, UpdateBasicInfoResp *resp)
+Status LoginServiceImpl::doUpdateBasicInfo([[maybe_unused]] ServerContext *ctx, const UpdateBasicInfoReq *req, UpdateBasicInfoResp *resp)
 {
-    string jsonP;
-    MessageToJsonString(*req, &jsonP, options);
+    const string jsonP = jsonForLog(*req);
     LOG_F(INFO, "update request:%s\n", jsonP.c_str());
 
     string dest;
@@ -312,19 +351,41 @@ Status LoginServiceImpl::doUpdateBasicInfo(ServerContext *ctx, const UpdateBasic
     }
 
     string userName(req->header().user_name());
-    dao_.UpdateUserBasicInfo(userName, req->info());
-    string infoS;
-    MessageToJsonString(req->info(), &infoS, options);
+
+    // The update cannot tell "changed" from "no such user": an UPDATE that
+    // matches nothing is still a successful statement (and mysql_affected_rows
+    // counts *changed* rows, so rewriting identical values would read as a
+    // miss). Check existence first, then update, then tell the stream.
+    UserBasicInfo existing;
+    if (!dao_.GetUserBasicInfo(userName, existing))
+    {
+        LOG_F(INFO, "update basic info for unknown user %s", userName.c_str());
+        SetCommonHeaderResp(header, RespCode::User_Not_Found);
+        resp->mutable_header()->CopyFrom(header);
+        return Status::OK;
+    }
+
+    if (!dao_.UpdateUserBasicInfo(userName, req->info()))
+    {
+        LOG_F(ERROR, "update basic info failed in the db for %s", userName.c_str());
+        SetCommonHeaderResp(header, RespCode::Internal_DB_Error);
+        resp->mutable_header()->CopyFrom(header);
+        return Status::OK;
+    }
+
+    const string infoS = jsonForLog(req->info());
     shared_ptr<MsgItem> pItem = make_shared<MsgItem>(MsgType::MT_UserInfo, infoS);
     hub_.AddMsg(userName, pItem);
 
+    // docs/issues.md issue C: the success path used to leave the response
+    // header unset, so the client saw `{}` with no message text
+    resp->mutable_header()->CopyFrom(header);
     return Status::OK;
 }
 
-Status LoginServiceImpl::doLogout(ServerContext *ctx, const LogoutReq *req, LogoutResp *resp)
+Status LoginServiceImpl::doLogout([[maybe_unused]] ServerContext *ctx, const LogoutReq *req, LogoutResp *resp)
 {
-    string jsonP;
-    MessageToJsonString(*req, &jsonP, options);
+    const string jsonP = jsonForLog(*req);
     LOG_F(INFO, "logout request:\n%s", jsonP.c_str());
 
     string dest;
@@ -340,17 +401,28 @@ Status LoginServiceImpl::doLogout(ServerContext *ctx, const LogoutReq *req, Logo
     }
 
     string userName = req->header().user_name();
+
+    // Resolve the stream first, so the message and the removal address the
+    // same session: the unconditional DelUser could evict a *newer* login's
+    // entry while its own handler was still running - the identity check
+    // DelUserIf exists for. (AddMsg and DelUserIf are still not atomic
+    // against a concurrent login; that is docs/issues.md issue 4.)
+    shared_ptr<StreamItem> stream = hub_.GetUser(userName);
     shared_ptr<MsgItem> pItem = make_shared<MsgItem>(MsgType::MT_Logout, "user logout request");
     hub_.AddMsg(userName, pItem);
-    hub_.DelUser(userName);
+    if (stream != nullptr)
+    {
+        hub_.DelUserIf(userName, stream);
+    }
 
+    // docs/issues.md issue C: the success path left the header unset
+    resp->mutable_header()->CopyFrom(header);
     return Status::OK;
 }
 
-Status LoginServiceImpl::doAdminOp(ServerContext *ctx, const AdminReq *req, AdminResp *resp)
+Status LoginServiceImpl::doAdminOp([[maybe_unused]] ServerContext *ctx, const AdminReq *req, AdminResp *resp)
 {
-    string jsonP;
-    MessageToJsonString(*req, &jsonP, options);
+    const string jsonP = jsonForLog(*req);
     LOG_F(INFO, "admin request:\n%s", jsonP.c_str());
     CommonHeaderResp header;
     SetCommonHeaderResp(header, RespCode::OK);

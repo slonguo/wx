@@ -180,13 +180,20 @@ public:
         std::lock_guard<std::mutex> g(mutex_);
         maybeThrow("UpdateUserBasicInfo");
         ++calls_["UpdateUserBasicInfo"];
+        if (failUpdateUserBasicInfo_)
+        {
+            return false; // the statement itself failed -> Internal_DB_Error
+        }
         if (!utils::isAlphaNum(userName))
         {
             return false;
         }
         auto it = basic_.find(userName);
-        if (it == basic_.end())
+        if (it == basic_.end() || hideUserFromUpdate_)
         {
+            // the UPDATE ran fine but matched no row; the real Dao cannot
+            // report that (an UPDATE hitting nothing is still a successful
+            // statement), so the service is expected to check existence first
             return false;
         }
         it->second.userNick = info.user_nick();
@@ -259,6 +266,11 @@ public:
     {
         std::lock_guard<std::mutex> g(mutex_);
         failGetUserLastLoginInfo_ = v;
+    }
+    void setFailUpdateUserBasicInfo(bool v)
+    {
+        std::lock_guard<std::mutex> g(mutex_);
+        failUpdateUserBasicInfo_ = v;
     }
     // every Dao entry point throws, the way mysqlplus does when the server
     // goes away mid-query (used to prove handlers turn that into INTERNAL)
@@ -358,6 +370,8 @@ private:
     bool failAddRegisterInfo_ = false;
     bool failAddLoginInfo_ = false;
     bool failGetUserLastLoginInfo_ = false;
+    bool failUpdateUserBasicInfo_ = false;
+    bool hideUserFromUpdate_ = false;
     bool throwOnCalls_ = false;
 };
 
