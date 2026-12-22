@@ -1,6 +1,6 @@
 
 
-.PHONY: proto apis build all test clean
+.PHONY: proto apis build all test smoke clean
 
 proto:
 	./build_proto.sh
@@ -16,6 +16,11 @@ all: proto build
 # unit + integration tests (gtest); no database needed
 test:
 	bazel test //...
+
+# end-to-end against the real server binaries and a real MySQL
+# (docker compose -f confs/docker-compose.yaml up -d first)
+smoke: build
+	python3 tools/smoke_test.py
 
 clean:
 	rm -rf ./apis/cpp/*
