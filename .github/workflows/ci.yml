@@ -23,7 +23,7 @@ jobs:
             base-devel git clang bazel pkgconf \
             grpc protobuf mariadb-libs gtest python
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # -Wall -Wextra are on by default (.bazelrc); this promotes them so a
       # new warning fails the build instead of scrolling past.
