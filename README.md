@@ -182,10 +182,8 @@
 ├── apis                              # proto 协议目录
 │   ├── BUILD                         # genrule 调系统 protoc 现生成 gencode + cc_library，供 apps 依赖
 │   └── protocol                      # 协议目录，按版本分（生成代码不上库，见上文“代码组织”）
-│       ├── v1                        # v1 为实验中用到的 proto
-│       │   └── login.proto
-│       └── v2                        # v2 加了 proto-gen-validate 和 grpc-gateway-swagger
-│           └── login.proto           #    的 proto 格式，只是 demo, 没有用到
+│       └── v1                        # v1 为实验中用到的 proto
+│           └── login.proto
 ├── apps                              # 服务代码主目录
 │   ├── 3rd                           # 三方依赖，由于多是单文件，所以放在一起
 │   │   ├── bin2ascii.hpp             #    十六进制和字符串间的转换
