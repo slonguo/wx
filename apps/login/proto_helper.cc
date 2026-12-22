@@ -12,10 +12,23 @@ using login::BasicSession;
 
 auto ts = [](uint64_t v) -> string { return std::to_string(v); };
 
+namespace
+{
+// Bounds taken from confs/login_db.sql: user_name is varchar(16) in every
+// table and phone_number is char(11) (86-country numbers only, per the
+// column comment). The Dao splices both straight into SQL text, so they are
+// checked here instead of being trusted downstream.
+constexpr size_t kMaxUserNameLen = 16;
+constexpr size_t kPhoneLen = 11;
+} // namespace
+
 json mockHeader(string userName, string &src)
 {
     uint64_t stamp = utils::NowSec();
-    int sysType = utils::randInt(login::ST_Unknown + 1, login::ST_Count);
+    // randInt is inclusive on both ends: the upper bound must be the last
+    // real enumerator, never the *_Count sentinel, or the mock request
+    // carries a system_type the server has no name for
+    int sysType = utils::randInt(login::ST_Unknown + 1, login::ST_Count - 1);
     string token = BasicSession::Instance().genToken(userName, sysType, stamp);
 
     json j = {
@@ -47,9 +60,9 @@ json mockRegisterHeader(string userName, string &phone, string &headerS)
 
 json mockDevice(string &src)
 {
-    int sysType = utils::randInt(login::ST_Unknown + 1, login::ST_Count);
-    int devType = utils::randInt(login::DT_Unknown + 1000, login::DT_Count);
-    int chanType = utils::randInt(login::CT_Unknown + 1, login::CT_Count);
+    int sysType = utils::randInt(login::ST_Unknown + 1, login::ST_Count - 1);
+    int devType = utils::randInt(login::DT_Unknown + 1000, login::DT_Count - 1);
+    int chanType = utils::randInt(login::CT_Unknown + 1, login::CT_Count - 1);
     string devName = utils::randGenAlphaLowerCase(6);
     string devID = utils::randGenAlphaLowerCase(64);
     json j = {
@@ -86,7 +99,7 @@ string mockLoginData(string userName)
     string headerS, deviceS;
     json headerJ = mockHeader(userName, headerS);
     json deviceJ = mockDevice(deviceS);
-    int loginType = utils::randInt(login::LT_Unknown + 1, login::LT_Count);
+    int loginType = utils::randInt(login::LT_Unknown + 1, login::LT_Count - 1);
     string sign = joyee::md5(headerS + ts(loginType) + deviceS);
     json j = {
         {"header", headerJ},
@@ -140,8 +153,22 @@ bool validHeaderReq(const CommonHeaderReq &req, string &result)
     return BasicSession::Instance().decodeSession(req.token(), req.user_name(), result);
 }
 
+bool validRegisterFields(const RegisterReq *req)
+{
+    // isAlphaNum/isNum reject the empty string, which all_of alone would
+    // have waved through as a legal (and registrable) user name
+    const string &userName = req->header().user_name();
+    const string &phone = req->phone_number();
+    return utils::isAlphaNum(userName) && userName.size() <= kMaxUserNameLen &&
+           utils::isNum(phone) && phone.size() == kPhoneLen;
+}
+
 bool validRegisterReq(const RegisterReq *req)
 {
+    if (!validRegisterFields(req))
+    {
+        return false;
+    }
     return joyee::md5(toString(req->header()) + req->phone_number() + toString(req->device_info())) == req->sign();
 }
 

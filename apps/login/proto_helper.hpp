@@ -37,6 +37,10 @@ string mockUpdateData(string userName);
 string toString(const DeviceInfo &di);
 string toString(const CommonHeaderReq &header);
 bool validHeaderReq(const CommonHeaderReq &req, string &);
+// Field-level checks for a register request (user name / phone number shape
+// and schema bounds), separate from the signature so they can be tested and
+// reused on their own
+bool validRegisterFields(const RegisterReq *req);
 bool validRegisterReq(const RegisterReq *req);
 bool validLoginReq(const LoginReq *req);
 

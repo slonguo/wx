@@ -163,7 +163,7 @@ string randGen(const string &src, size_t len)
     std::mt19937 engine(rd());
     std::uniform_int_distribution<> dist(0, src.size() - 1);
     string ret = "";
-    for (int i = 0; i < len; i++)
+    for (size_t i = 0; i < len; i++)
     {
         int random_index = dist(engine);
         ret += src[random_index];

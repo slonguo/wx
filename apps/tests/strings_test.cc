@@ -222,11 +222,23 @@ TEST(StringsTest, Predicates)
     EXPECT_TRUE(utils::isWord(word));
     EXPECT_FALSE(utils::isWord(notWord));
     EXPECT_FALSE(utils::isWord(alphaNum));
+    EXPECT_FALSE(utils::isWord(empty));
 
     EXPECT_TRUE(utils::isAlphaNum(alphaNum));
     EXPECT_TRUE(utils::isAlphaNum(word));
     EXPECT_FALSE(utils::isAlphaNum(mixed));
-    EXPECT_TRUE(utils::isAlphaNum(empty)); // vacuously true, as documented by all_of
+    // These predicates are the guard in front of the Dao's formatted SQL, so
+    // "" must not pass even though all_of is vacuously true: an empty user
+    // name would otherwise be registrable and lookupable.
+    EXPECT_FALSE(utils::isAlphaNum(empty));
+    EXPECT_FALSE(utils::isNum(empty));
+
+    // A byte >= 0x80 in a client-supplied name must not reach isalnum/isdigit
+    // as a negative char (undefined behaviour; the same trap bin2ascii used
+    // to walk into with its lookup table).
+    const string highByte = string("user") + static_cast<char>(0xC3);
+    EXPECT_FALSE(utils::isAlphaNum(highByte));
+    EXPECT_FALSE(utils::isNum(highByte));
 
     EXPECT_TRUE(utils::isNum(digits));
     EXPECT_FALSE(utils::isNum(alphaNum));

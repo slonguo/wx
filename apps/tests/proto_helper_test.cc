@@ -13,6 +13,7 @@
 #include "apps/login/defs.hpp"
 #include "apps/login/proto_helper.hpp"
 #include "apps/login/session.hpp"
+#include "apps/utils/strings.hpp"
 #include "apps/utils/time.hpp"
 
 using nlohmann::json;
@@ -300,4 +301,69 @@ TEST(ProtoHelperTest, MockDataForDifferentUsersCarryTheirUserName)
 {
     EXPECT_EQ("bob", json::parse(mockLoginData("bob"))["header"]["user_name"].get<string>());
     EXPECT_EQ("carol", json::parse(mockRegisterData("carol"))["header"]["user_name"].get<string>());
+}
+
+TEST(ProtoHelperTest, MockDataStaysWithinTheEnumsTheServerKnows)
+{
+    // utils::randInt is inclusive on *both* ends, so a generator that handed
+    // it a *_Count sentinel as the upper bound produced system_type /
+    // channel_type / login_type values with no enumerator behind them.
+    for (int i = 0; i < 300; ++i)
+    {
+        const json login = json::parse(mockLoginData("alex"));
+        const json &device = login["device_info"];
+        EXPECT_GT(device["system_type"].get<int>(), ST_Unknown);
+        EXPECT_LT(device["system_type"].get<int>(), ST_Count);
+        EXPECT_GT(device["device_type"].get<int>(), DT_Unknown);
+        EXPECT_LT(device["device_type"].get<int>(), DT_Count);
+        EXPECT_GT(device["channel_type"].get<int>(), CT_Unknown);
+        EXPECT_LT(device["channel_type"].get<int>(), CT_Count);
+        EXPECT_GT(login["login_type"].get<int>(), LT_Unknown);
+        EXPECT_LT(login["login_type"].get<int>(), LT_Count);
+
+        const json regDevice = json::parse(mockRegisterData("alex"))["device_info"];
+        EXPECT_GT(regDevice["system_type"].get<int>(), ST_Unknown);
+        EXPECT_LT(regDevice["system_type"].get<int>(), ST_Count);
+        EXPECT_GT(regDevice["channel_type"].get<int>(), CT_Unknown);
+        EXPECT_LT(regDevice["channel_type"].get<int>(), CT_Count);
+    }
+}
+
+TEST(ProtoHelperTest, ValidRegisterFieldsChecksNamesAndPhonesAgainstTheSchema)
+{
+    auto fieldsOk = [](const string &name, const string &phone) {
+        RegisterReq req = makeRegisterReq("alex");
+        req.mutable_header()->set_user_name(name);
+        req.set_phone_number(phone);
+        return validRegisterFields(&req);
+    };
+
+    EXPECT_TRUE(fieldsOk("alex", "15512345678"));
+    EXPECT_TRUE(fieldsOk(utils::randGenAlpha(16), "15512345678")); // varchar(16) fits
+
+    EXPECT_FALSE(fieldsOk("", "15512345678"));                       // not vacuously legal
+    EXPECT_FALSE(fieldsOk(utils::randGenAlpha(17), "15512345678"));   // varchar(16)
+    EXPECT_FALSE(fieldsOk("user-1", "15512345678"));                  // not alnum
+    EXPECT_FALSE(fieldsOk(string("us\xC3\xA9r"), "15512345678"));     // high bytes
+    EXPECT_FALSE(fieldsOk("alex", ""));
+    EXPECT_FALSE(fieldsOk("alex", "1551234567"));                     // char(11)
+    EXPECT_FALSE(fieldsOk("alex", "155123456789"));
+    EXPECT_FALSE(fieldsOk("alex", "1551234567a"));
+}
+
+TEST(ProtoHelperTest, ValidRegisterReqRejectsMalformedFieldsEvenWithAGoodSign)
+{
+    // the signature only proves the fields were not tampered with; it says
+    // nothing about them being well formed, so the two checks are separate
+    RegisterReq req = makeRegisterReq("alex");
+    ASSERT_TRUE(validRegisterReq(&req));
+
+    req.set_phone_number("123");
+    req.set_sign(registerSign(req)); // honestly signed nonsense
+    EXPECT_FALSE(validRegisterReq(&req));
+
+    RegisterReq blank = makeRegisterReq("alex");
+    blank.mutable_header()->clear_user_name();
+    blank.set_sign(registerSign(blank));
+    EXPECT_FALSE(validRegisterReq(&blank));
 }
