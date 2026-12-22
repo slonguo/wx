@@ -202,6 +202,31 @@ cc_library(
 # GoogleTest comes from the system package: //third_party:gtest{,_main}.
 # ---------------------------------------------------------------------------
 
+# Shared doubles/harness for the service tests: an in-memory IDao and the
+# in-process gRPC fixture.
+cc_library(
+    name = "login_test_support",
+    hdrs = [
+        "tests/fake_dao.hpp",
+        "tests/login_service_env.hpp",
+    ],
+    deps = [
+        ":3rd_json",
+        ":3rd_md5",
+        ":login_config",
+        ":login_defs",
+        ":login_hub",
+        ":login_proto_helper",
+        ":login_service",
+        ":login_session",
+        ":utils_strings",
+        ":utils_blocking_queue",
+        "//apis:loginpb",
+        "//third_party:gtest",
+        "//third_party:grpcpp",
+    ],
+)
+
 cc_test(
     name = "strings_test",
     srcs = ["tests/strings_test.cc"],
@@ -296,6 +321,26 @@ cc_test(
         "//apis:loginpb",
         "//third_party:gtest",
         "//third_party:gtest_main",
+    ],
+)
+
+# End-to-end: the real LoginServiceImpl over a real (ephemeral-port) gRPC
+# channel, with FakeDao standing in for MySQL. No database required.
+cc_test(
+    name = "login_service_test",
+    timeout = "moderate",
+    srcs = ["tests/login_service_test.cc"],
+    deps = [
+        ":3rd_json",
+        ":login_config",
+        ":login_defs",
+        ":login_session",
+        ":login_test_support",
+        ":utils_strings",
+        "//apis:loginpb",
+        "//third_party:gtest",
+        "//third_party:gtest_main",
+        "//third_party:grpcpp",
     ],
 )
 

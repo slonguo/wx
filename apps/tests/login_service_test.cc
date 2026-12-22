@@ -1,0 +1,624 @@
+// End-to-end tests for the login flow: LoginServiceImpl driven over a real
+// gRPC channel against a FakeDao and a private Hub, with no database.
+//
+// Before this file existed, hub / dao / proto_helper / the register-login-
+// kick-logout flow had no coverage at all and `bazel test` had nothing to run
+// (docs/issues.md issue 8). These tests also pin the behaviour the earlier
+// fixes introduced: DB exceptions surfacing as INTERNAL instead of
+// std::terminate (issue 2) and a vanished client being cleaned up (issue 3).
+
+#include <chrono>
+#include <string>
+
+#include <gtest/gtest.h>
+#include <grpcpp/grpcpp.h>
+
+#include "apps/3rd/json.hpp"
+#include "apps/login/defs.hpp"
+#include "apps/tests/login_service_env.hpp"
+
+using nlohmann::json;
+using std::string;
+using namespace login;
+using login::tests::kReadTimeout;
+using login::tests::LoginServiceTest;
+using login::tests::waitUntil;
+
+namespace
+{
+
+// one unary RPC, with the client context the fixture's streams do not need
+template <typename Req, typename Resp, typename Fn>
+Resp call(Fn invoke, const Req &req)
+{
+    Resp resp;
+    grpc::ClientContext ctx;
+    const grpc::Status status = invoke(&ctx, req, &resp);
+    EXPECT_TRUE(status.ok()) << status.error_code() << ": " << status.error_message();
+    return resp;
+}
+
+} // namespace
+
+TEST_F(LoginServiceTest, RegisterStoresTheUserAndHandsBackAUsableToken)
+{
+    auto resp = call<RegisterReq, RegisterResp>(
+        [this](grpc::ClientContext *ctx, const RegisterReq &req, RegisterResp *out) {
+            return stub_->Register(ctx, req, out);
+        },
+        makeRegisterReq("alex", "15512345678"));
+
+    EXPECT_EQ(RespCode::OK, codeOf(resp));
+    EXPECT_FALSE(resp.token().empty());
+    EXPECT_TRUE(dao_->hasUser("alex"));
+
+    const auto secure = dao_->secureOf("alex");
+    ASSERT_TRUE(secure.has_value());
+    EXPECT_EQ("15512345678", secure->phoneNumber);
+    // the "password" is the first 32 chars of the register token (issue 1);
+    // pinned so the fix for that changes this line deliberately
+    EXPECT_EQ(32u, secure->passwd.size());
+
+    // the returned token must validate against the user it was issued for
+    string dest;
+    EXPECT_TRUE(BasicSession::Instance().decodeSession(resp.token(), "alex", dest));
+    EXPECT_FALSE(BasicSession::Instance().decodeSession(resp.token(), "bob", dest));
+}
+
+TEST_F(LoginServiceTest, RegisterRejectsATamperedSignature)
+{
+    auto resp = call<RegisterReq, RegisterResp>(
+        [this](grpc::ClientContext *ctx, const RegisterReq &req, RegisterResp *out) {
+            return stub_->Register(ctx, req, out);
+        },
+        makeRegisterReq("alex", "15512345678", ST_Android, /*signOk=*/false));
+
+    EXPECT_EQ(RespCode::Invalid_Header_Request, codeOf(resp));
+    EXPECT_FALSE(dao_->hasUser("alex"));
+    EXPECT_EQ(0, dao_->callCount("AddRegisterInfo"));
+}
+
+TEST_F(LoginServiceTest, RegisterRejectsAUserNameAlreadyTaken)
+{
+    registerUser("alex", "15512345678");
+    const int phoneChecks = dao_->callCount("GetUserSecureInfoByPhone");
+    const int inserts = dao_->callCount("AddRegisterInfo");
+
+    auto resp = call<RegisterReq, RegisterResp>(
+        [this](grpc::ClientContext *ctx, const RegisterReq &req, RegisterResp *out) {
+            return stub_->Register(ctx, req, out);
+        },
+        makeRegisterReq("alex", "15599999999"));
+
+    EXPECT_EQ(RespCode::User_Already_Registered, codeOf(resp));
+    // it stopped at the user-name check, so the phone was never looked up and
+    // nothing was inserted a second time
+    EXPECT_EQ(phoneChecks, dao_->callCount("GetUserSecureInfoByPhone"));
+    EXPECT_EQ(inserts, dao_->callCount("AddRegisterInfo"));
+}
+
+TEST_F(LoginServiceTest, RegisterRejectsAPhoneNumberAlreadyTaken)
+{
+    registerUser("alex", "15512345678");
+
+    auto resp = call<RegisterReq, RegisterResp>(
+        [this](grpc::ClientContext *ctx, const RegisterReq &req, RegisterResp *out) {
+            return stub_->Register(ctx, req, out);
+        },
+        makeRegisterReq("bob", "15512345678"));
+
+    EXPECT_EQ(RespCode::User_Already_Registered, codeOf(resp));
+    EXPECT_GE(dao_->callCount("GetUserSecureInfoByPhone"), 1);
+    EXPECT_FALSE(dao_->hasUser("bob"));
+}
+
+TEST_F(LoginServiceTest, RegisterReportsInternalDbErrorWhenTheInsertFails)
+{
+    // the branch that could never be reached while Dao::AddRegisterInfo
+    // returned true unconditionally (issue 5) - reachable through the double
+    EXPECT_FALSE(dao_->basicOf("alex").has_value());
+    dao_->setFailAddRegisterInfo(true);
+
+    auto resp = call<RegisterReq, RegisterResp>(
+        [this](grpc::ClientContext *ctx, const RegisterReq &req, RegisterResp *out) {
+            return stub_->Register(ctx, req, out);
+        },
+        makeRegisterReq("alex", "15512345678"));
+
+    EXPECT_EQ(RespCode::Internal_DB_Error, codeOf(resp));
+    EXPECT_EQ(1, dao_->callCount("AddRegisterInfo"));
+}
+
+TEST_F(LoginServiceTest, LoginStreamStartsBasicInfoThenLogoutClosesTheRow)
+{
+    registerUser("alex", "15512345678");
+
+    auto &stream = login(makeLoginReq("alex"));
+    LoginResp first;
+    ASSERT_TRUE(stream.Read(first)) << "no MT_LoginSucceed within the timeout";
+    EXPECT_EQ(RespCode::OK, codeOf(first));
+    ASSERT_EQ(1, first.messages_size());
+    EXPECT_EQ(uint32_t(MT_LoginSucceed), first.messages(0).msg_type());
+
+    const json info = json::parse(first.messages(0).content());
+    EXPECT_EQ("alex", info["user_name"].get<string>());
+    EXPECT_EQ("nick-alex", info["user_nick"].get<string>());
+
+    EXPECT_EQ(1u, streamCount());
+    const auto rows = dao_->loginRows("alex");
+    ASSERT_EQ(1u, rows.size());
+    EXPECT_EQ(1u, rows[0].id);
+    EXPECT_EQ(0u, rows[0].logoutTime); // open while the stream lives
+    EXPECT_EQ(uint32_t(ST_Android), rows[0].systemType);
+
+    auto logout = call<LogoutReq, LogoutResp>(
+        [this](grpc::ClientContext *ctx, const LogoutReq &req, LogoutResp *out) {
+            return stub_->Logout(ctx, req, out);
+        },
+        makeLogoutReq("alex"));
+    EXPECT_EQ(RespCode::OK, codeOf(logout));
+
+    LoginResp last;
+    ASSERT_TRUE(stream.Read(last));
+    EXPECT_EQ(RespCode::User_Logout_Or_Kicked_Out, codeOf(last));
+    ASSERT_EQ(1, last.messages_size());
+    EXPECT_EQ(uint32_t(MT_Logout), last.messages(0).msg_type());
+
+    EXPECT_TRUE(stream.Finish().ok()) << stream.status().error_message();
+    EXPECT_TRUE(waitUntil([this] { return streamCount() == 0; })) << "handler left the hub entry behind";
+    const auto after = dao_->loginRows("alex");
+    ASSERT_EQ(1u, after.size());
+    EXPECT_NE(0u, after[0].logoutTime) << "logout row was never stamped";
+}
+
+TEST_F(LoginServiceTest, LogoutWithAnInvalidTokenIsRejectedAndChangesNothing)
+{
+    registerUser("alex", "15512345678");
+    auto &stream = login(makeLoginReq("alex"));
+    LoginResp first;
+    ASSERT_TRUE(stream.Read(first));
+
+    auto logout = call<LogoutReq, LogoutResp>(
+        [this](grpc::ClientContext *ctx, const LogoutReq &req, LogoutResp *out) {
+            return stub_->Logout(ctx, req, out);
+        },
+        makeLogoutReq("alex", /*validToken=*/false));
+    EXPECT_EQ(RespCode::Invalid_Header_Request, codeOf(logout));
+
+    // the session is untouched: still registered, still receiving
+    EXPECT_EQ(1u, streamCount());
+    EXPECT_EQ(1u, dao_->openLoginRows("alex").size());
+    auto broadcast = call<AdminReq, AdminResp>(
+        [this](grpc::ClientContext *ctx, const AdminReq &req, AdminResp *out) {
+            return stub_->AdminOp(ctx, req, out);
+        },
+        makeAdminReq("broadcast", "still-alive"));
+    EXPECT_EQ(RespCode::OK, codeOf(broadcast));
+
+    LoginResp next;
+    ASSERT_TRUE(stream.Read(next));
+    EXPECT_EQ("still-alive", next.messages(0).content());
+}
+
+TEST_F(LoginServiceTest, LoginOfAnUnknownUserEndsTheStreamWithUserNotFound)
+{
+    auto &stream = login(makeLoginReq("ghost"));
+
+    LoginResp resp;
+    ASSERT_TRUE(stream.Read(resp));
+    EXPECT_EQ(RespCode::User_Not_Found, codeOf(resp));
+    EXPECT_EQ(0, resp.messages_size());
+
+    bool ended = false;
+    LoginResp ignored;
+    EXPECT_FALSE(stream.Read(ignored, kReadTimeout, &ended));
+    EXPECT_TRUE(ended) << "the stream should be closed, not stalled";
+    EXPECT_TRUE(stream.Finish().ok());
+    EXPECT_EQ(0u, streamCount());
+    EXPECT_EQ(0u, dao_->rowCount());
+}
+
+TEST_F(LoginServiceTest, LoginWithABadSignatureIsRejected)
+{
+    registerUser("alex", "15512345678");
+
+    auto &stream = login(makeLoginReq("alex", ST_Android, /*signOk=*/false));
+    LoginResp resp;
+    ASSERT_TRUE(stream.Read(resp));
+    EXPECT_EQ(RespCode::Invalid_Header_Request, codeOf(resp));
+    EXPECT_TRUE(stream.Finish().ok());
+    EXPECT_EQ(0u, streamCount());
+    EXPECT_EQ(0, dao_->callCount("AddLoginInfo"));
+}
+
+TEST_F(LoginServiceTest, LoginWithAForeignTokenIsRejected)
+{
+    registerUser("alex", "15512345678");
+    registerUser("bob", "15512340000");
+
+    // a token minted for bob, presented as alex
+    const string bobsToken = BasicSession::Instance().genToken("bob", ST_Android);
+    auto &stream = login(makeLoginReq("alex", ST_Android, /*signOk=*/true, bobsToken));
+
+    LoginResp resp;
+    ASSERT_TRUE(stream.Read(resp));
+    EXPECT_EQ(RespCode::Invalid_Header_Request, codeOf(resp));
+    EXPECT_EQ(0, dao_->callCount("AddLoginInfo"));
+}
+
+TEST_F(LoginServiceTest, LoginReportsInternalDbErrorWhenTheRowInsertFails)
+{
+    registerUser("alex", "15512345678");
+    dao_->setFailAddLoginInfo(true);
+
+    auto &stream = login(makeLoginReq("alex"));
+    LoginResp resp;
+    ASSERT_TRUE(stream.Read(resp));
+    EXPECT_EQ(RespCode::Internal_DB_Error, codeOf(resp));
+    EXPECT_EQ(0u, streamCount());
+}
+
+TEST_F(LoginServiceTest, UpdateBasicInfoReachesTheOpenStream)
+{
+    registerUser("alex", "15512345678");
+    auto &stream = login(makeLoginReq("alex"));
+    LoginResp first;
+    ASSERT_TRUE(stream.Read(first));
+
+    auto resp = call<UpdateBasicInfoReq, UpdateBasicInfoResp>(
+        [this](grpc::ClientContext *ctx, const UpdateBasicInfoReq &req, UpdateBasicInfoResp *out) {
+            return stub_->UpdateBasicInfo(ctx, req, out);
+        },
+        makeUpdateReq("alex", "new-nick", "new-avatar"));
+    EXPECT_EQ(RespCode::OK, codeOf(resp));
+
+    const auto basic = dao_->basicOf("alex");
+    ASSERT_TRUE(basic.has_value());
+    EXPECT_EQ("new-nick", basic->userNick);
+    EXPECT_EQ("new-avatar", basic->avatar);
+
+    LoginResp pushed;
+    ASSERT_TRUE(stream.Read(pushed));
+    EXPECT_EQ(RespCode::OK, codeOf(pushed));
+    ASSERT_EQ(1, pushed.messages_size());
+    EXPECT_EQ(uint32_t(MT_UserInfo), pushed.messages(0).msg_type());
+    EXPECT_EQ("new-avatar", json::parse(pushed.messages(0).content())["avatar"].get<string>());
+}
+
+TEST_F(LoginServiceTest, UpdateBasicInfoWithABadTokenChangesNothing)
+{
+    registerUser("alex", "15512345678");
+
+    auto resp = call<UpdateBasicInfoReq, UpdateBasicInfoResp>(
+        [this](grpc::ClientContext *ctx, const UpdateBasicInfoReq &req, UpdateBasicInfoResp *out) {
+            return stub_->UpdateBasicInfo(ctx, req, out);
+        },
+        makeUpdateReq("alex", "hacked", "hacked-avatar", /*signOk=*/false));
+    EXPECT_EQ(RespCode::Invalid_Header_Request, codeOf(resp));
+    EXPECT_EQ(0, dao_->callCount("UpdateUserBasicInfo"));
+    EXPECT_EQ("nick-alex", dao_->basicOf("alex")->userNick);
+}
+
+TEST_F(LoginServiceTest, BroadcastReachesEveryConnectedUser)
+{
+    registerUser("alex", "15512345678");
+    registerUser("bob", "15512340000");
+    auto &alex = login(makeLoginReq("alex"));
+    auto &bob = login(makeLoginReq("bob", ST_iOS));
+    LoginResp warmup;
+    ASSERT_TRUE(alex.Read(warmup));
+    ASSERT_TRUE(bob.Read(warmup));
+
+    auto resp = call<AdminReq, AdminResp>(
+        [this](grpc::ClientContext *ctx, const AdminReq &req, AdminResp *out) {
+            return stub_->AdminOp(ctx, req, out);
+        },
+        makeAdminReq("broadcast", "server restart at noon"));
+    EXPECT_EQ(RespCode::OK, codeOf(resp));
+
+    for (auto *stream : {&alex, &bob})
+    {
+        LoginResp pushed;
+        ASSERT_TRUE(stream->Read(pushed));
+        EXPECT_EQ(uint32_t(MT_Broadcast), pushed.messages(0).msg_type());
+        EXPECT_EQ("server restart at noon", pushed.messages(0).content());
+    }
+}
+
+TEST_F(LoginServiceTest, KickOldReplacesTheSessionAndStampsOnlyTheOldRow)
+{
+    Config::Instance().SetKickMode(KM_KickOld);
+    registerUser("alex", "15512345678");
+
+    auto &first = login(makeLoginReq("alex", ST_Android));
+    LoginResp firstHello;
+    ASSERT_TRUE(first.Read(firstHello));
+    const uint64_t firstRowId = dao_->loginRows("alex").at(0).id;
+
+    auto &second = login(makeLoginReq("alex", ST_PC));
+    LoginResp kicked;
+    ASSERT_TRUE(first.Read(kicked)) << "the old stream never got its kick";
+    EXPECT_EQ(uint32_t(MT_KickedOut), kicked.messages(0).msg_type());
+    EXPECT_EQ(RespCode::User_Logout_Or_Kicked_Out, codeOf(kicked));
+    EXPECT_EQ("test-device", json::parse(kicked.messages(0).content())["device_name"].get<string>());
+    EXPECT_TRUE(first.Finish().ok()) << first.status().error_message();
+
+    LoginResp secondHello;
+    ASSERT_TRUE(second.Read(secondHello));
+    EXPECT_EQ(uint32_t(MT_LoginSucceed), secondHello.messages(0).msg_type());
+
+    EXPECT_EQ(2, dao_->callCount("AddLoginInfo"));
+    const auto rows = dao_->loginRows("alex");
+    ASSERT_EQ(2u, rows.size());
+    EXPECT_NE(0u, rows[0].logoutTime) << "the kicked session's own row must be closed";
+    EXPECT_EQ(0u, rows[1].logoutTime) << "the new session's row must stay open";
+    EXPECT_EQ(firstRowId, rows[0].id);
+
+    // the kicked handler must not have evicted the new session on its way out
+    EXPECT_TRUE(waitUntil([this] { return streamCount() == 1; }));
+    EXPECT_EQ(2u, dao_->loginRows("alex").at(1).id);
+}
+
+TEST_F(LoginServiceTest, KickNewKeepsTheOldSessionAndRefusesTheNewOne)
+{
+    Config::Instance().SetKickMode(KM_KickNew);
+    registerUser("alex", "15512345678");
+
+    auto &first = login(makeLoginReq("alex"));
+    LoginResp firstHello;
+    ASSERT_TRUE(first.Read(firstHello));
+
+    auto &second = login(makeLoginReq("alex", ST_PC));
+    LoginResp rejected;
+    ASSERT_TRUE(second.Read(rejected));
+    EXPECT_EQ(RespCode::User_Already_Logged_In, codeOf(rejected));
+    EXPECT_TRUE(second.Finish().ok());
+
+    // the accepted session is untouched and still receiving messages
+    EXPECT_EQ(1u, streamCount());
+    const auto rows = dao_->loginRows("alex");
+    ASSERT_EQ(1u, rows.size());
+    EXPECT_EQ(0u, rows[0].logoutTime);
+    EXPECT_EQ(1, dao_->callCount("AddLoginInfo"));
+
+    auto broadcast = call<AdminReq, AdminResp>(
+        [this](grpc::ClientContext *ctx, const AdminReq &req, AdminResp *out) {
+            return stub_->AdminOp(ctx, req, out);
+        },
+        makeAdminReq("broadcast", "kick-new kept me alive"));
+    EXPECT_EQ(RespCode::OK, codeOf(broadcast));
+
+    LoginResp pushed;
+    ASSERT_TRUE(first.Read(pushed));
+    EXPECT_EQ("kick-new kept me alive", pushed.messages(0).content());
+}
+
+TEST_F(LoginServiceTest, KickOldWithoutALoginRowReportsInternalDbError)
+{
+    // GetUserLastLoginInfo failing is the Internal_DB_Error path of the kick
+    Config::Instance().SetKickMode(KM_KickOld);
+    registerUser("alex", "15512345678");
+    auto &first = login(makeLoginReq("alex"));
+    LoginResp firstHello;
+    ASSERT_TRUE(first.Read(firstHello));
+    dao_->setFailGetUserLastLoginInfo(true);
+
+    auto &second = login(makeLoginReq("alex", ST_PC));
+    LoginResp resp;
+    ASSERT_TRUE(second.Read(resp));
+    EXPECT_EQ(RespCode::Internal_DB_Error, codeOf(resp));
+    EXPECT_EQ(0u, dao_->callCount("UpdateLogoutInfo")) << "nothing may be stamped when the kick aborts";
+    EXPECT_EQ(1u, streamCount());
+}
+
+TEST_F(LoginServiceTest, AVanishedClientIsReapedWithoutALogout)
+{
+    // docs/issues.md issue 3: a client that dies without calling Logout used
+    // to leave its handler parked on the queue forever, leaking the thread
+    // and the hub entry. The 500 ms pop timeout + IsCancelled poll reaps it.
+    registerUser("alex", "15512345678");
+    auto &stream = login(makeLoginReq("alex"));
+    LoginResp hello;
+    ASSERT_TRUE(stream.Read(hello));
+    ASSERT_EQ(1u, streamCount());
+    ASSERT_EQ(1u, dao_->openLoginRows("alex").size());
+
+    stream.Cancel(); // the client disappears; no Logout ever arrives
+
+    EXPECT_TRUE(waitUntil([this] { return streamCount() == 0; }))
+        << "hub entry leaked after the client vanished";
+    EXPECT_TRUE(waitUntil([this] { return dao_->openLoginRows("alex").empty(); }))
+        << "login row left open after the client vanished";
+    EXPECT_GE(dao_->callCount("UpdateLogoutInfo"), 1);
+}
+
+TEST_F(LoginServiceTest, DaoExceptionsBecomeInternalInsteadOfKillingTheServer)
+{
+    // docs/issues.md issue 2: a mysqlplus throw escaping a handler took the
+    // whole process down. It must now surface as INTERNAL on that one RPC.
+    registerUser("alex", "15512345678");
+    dao_->setThrowOnCalls(true);
+
+    grpc::ClientContext ctx;
+    RegisterResp registerResp;
+    const grpc::Status status = stub_->Register(&ctx, makeRegisterReq("bob", "15512340000"), &registerResp);
+    EXPECT_EQ(grpc::StatusCode::INTERNAL, status.error_code());
+    EXPECT_EQ("internal error during register", status.error_message());
+    // the message must not leak anything about the failure
+    EXPECT_EQ(string::npos, status.error_message().find("mysql"));
+    EXPECT_EQ(string::npos, status.error_message().find("simulated"));
+
+    // the streaming path is the one that used to abort the process
+    auto &stream = login(makeLoginReq("alex"));
+    LoginResp ignored;
+    bool ended = false;
+    EXPECT_FALSE(stream.Read(ignored, kReadTimeout, &ended));
+    EXPECT_TRUE(ended);
+    EXPECT_EQ(grpc::StatusCode::INTERNAL, stream.Finish().error_code());
+
+    // ... and the server is still serving afterwards
+    dao_->setThrowOnCalls(false);
+    registerUser("carol", "15512341111");
+    EXPECT_TRUE(dao_->hasUser("carol"));
+}
+
+TEST_F(LoginServiceTest, AdminOpRejectsUnknownCommands)
+{
+    auto resp = call<AdminReq, AdminResp>(
+        [this](grpc::ClientContext *ctx, const AdminReq &req, AdminResp *out) {
+            return stub_->AdminOp(ctx, req, out);
+        },
+        makeAdminReq("nonsense", "a", "b"));
+    EXPECT_EQ(RespCode::Invalid_Admin_Command, codeOf(resp));
+}
+
+TEST_F(LoginServiceTest, AdminConfigShowHidesTheDatabaseCredentials)
+{
+    auto resp = call<AdminReq, AdminResp>(
+        [this](grpc::ClientContext *ctx, const AdminReq &req, AdminResp *out) {
+            return stub_->AdminOp(ctx, req, out);
+        },
+        makeAdminReq("config", "show"));
+
+    EXPECT_EQ(RespCode::OK, codeOf(resp));
+    const json j = json::parse(resp.result());
+    EXPECT_TRUE(j.contains("server"));
+    EXPECT_TRUE(j.contains("admin"));
+    EXPECT_EQ(int(KM_KickNew), j["admin"]["kick_mode"].get<int>());
+    EXPECT_EQ("***hidden***", j["db"]["conn"]["password"].get<string>());
+    EXPECT_EQ(string::npos, resp.result().find("\"p\"")); // the configured password is not echoed
+}
+
+TEST_F(LoginServiceTest, AdminConfigSetChangesTheLiveKickMode)
+{
+    auto set = call<AdminReq, AdminResp>(
+        [this](grpc::ClientContext *ctx, const AdminReq &req, AdminResp *out) {
+            return stub_->AdminOp(ctx, req, out);
+        },
+        makeAdminReq("config", "set", R"({"kick_mode":1})"));
+    EXPECT_EQ(RespCode::OK, codeOf(set));
+    EXPECT_EQ(KM_KickOld, Config::Instance().GetKickMode());
+
+    // out-of-range values are refused and change nothing
+    auto bad = call<AdminReq, AdminResp>(
+        [this](grpc::ClientContext *ctx, const AdminReq &req, AdminResp *out) {
+            return stub_->AdminOp(ctx, req, out);
+        },
+        makeAdminReq("config", "set", R"({"kick_mode":0})"));
+    EXPECT_EQ(RespCode::Invalid_Config, codeOf(bad));
+    EXPECT_EQ(KM_KickOld, Config::Instance().GetKickMode());
+
+    auto garbage = call<AdminReq, AdminResp>(
+        [this](grpc::ClientContext *ctx, const AdminReq &req, AdminResp *out) {
+            return stub_->AdminOp(ctx, req, out);
+        },
+        makeAdminReq("config", "set", "not json"));
+    EXPECT_EQ(RespCode::Invalid_Config, codeOf(garbage));
+    EXPECT_EQ(KM_KickOld, Config::Instance().GetKickMode());
+}
+
+TEST_F(LoginServiceTest, AdminInspectReportsHubAndPool)
+{
+    registerUser("alex", "15512345678");
+    auto &stream = login(makeLoginReq("alex"));
+    LoginResp hello;
+    ASSERT_TRUE(stream.Read(hello));
+
+    auto resp = call<AdminReq, AdminResp>(
+        [this](grpc::ClientContext *ctx, const AdminReq &req, AdminResp *out) {
+            return stub_->AdminOp(ctx, req, out);
+        },
+        makeAdminReq("inspect"));
+
+    EXPECT_EQ(RespCode::OK, codeOf(resp));
+    const json j = json::parse(resp.result());
+    EXPECT_EQ(1, j["hub"]["stream_count"].get<int>());
+    EXPECT_TRUE(j["db"]["pool"].contains("pool_size"));
+    EXPECT_TRUE(j["db"]["pool"].contains("borrowed_size"));
+}
+
+TEST_F(LoginServiceTest, AdminGetUserReturnsTheRecordOrANote)
+{
+    registerUser("alex", "15512345678");
+
+    auto found = call<AdminReq, AdminResp>(
+        [this](grpc::ClientContext *ctx, const AdminReq &req, AdminResp *out) {
+            return stub_->AdminOp(ctx, req, out);
+        },
+        makeAdminReq("getuser", "alex"));
+    EXPECT_EQ(RespCode::OK, codeOf(found));
+    EXPECT_EQ("alex", json::parse(found.result())["user_name"].get<string>());
+
+    auto missing = call<AdminReq, AdminResp>(
+        [this](grpc::ClientContext *ctx, const AdminReq &req, AdminResp *out) {
+            return stub_->AdminOp(ctx, req, out);
+        },
+        makeAdminReq("getuser", "nobody"));
+    EXPECT_EQ("no such user", missing.result());
+}
+
+TEST_F(LoginServiceTest, AdminMockProducesRequestsTheServerAccepts)
+{
+    // this is how the demo client and README walkthroughs build requests, so
+    // the mocked payloads must survive validation
+    auto reg = call<AdminReq, AdminResp>(
+        [this](grpc::ClientContext *ctx, const AdminReq &req, AdminResp *out) {
+            return stub_->AdminOp(ctx, req, out);
+        },
+        makeAdminReq("mock", "register", "alex"));
+    EXPECT_EQ(RespCode::OK, codeOf(reg));
+    const json registerData = json::parse(reg.result());
+    EXPECT_TRUE(registerData.contains("sign"));
+    EXPECT_TRUE(registerData.contains("phone_number"));
+
+    auto loginData = call<AdminReq, AdminResp>(
+        [this](grpc::ClientContext *ctx, const AdminReq &req, AdminResp *out) {
+            return stub_->AdminOp(ctx, req, out);
+        },
+        makeAdminReq("mock", "login", "alex"));
+    EXPECT_EQ(RespCode::OK, codeOf(loginData));
+    EXPECT_TRUE(json::parse(loginData.result()).contains("login_type"));
+
+    // user names are vetted before the generators run
+    auto bad = call<AdminReq, AdminResp>(
+        [this](grpc::ClientContext *ctx, const AdminReq &req, AdminResp *out) {
+            return stub_->AdminOp(ctx, req, out);
+        },
+        makeAdminReq("mock", "login", "not a user name"));
+    EXPECT_EQ(RespCode::Invalid_Subcommand_Or_Data, codeOf(bad));
+}
+
+TEST_F(LoginServiceTest, TwoUsersMayBeConnectedAtTheSameTime)
+{
+    registerUser("alex", "15512345678");
+    registerUser("bob", "15512340000");
+
+    auto &alex = login(makeLoginReq("alex"));
+    auto &bob = login(makeLoginReq("bob", ST_iOS));
+    LoginResp a, b;
+    ASSERT_TRUE(alex.Read(a));
+    ASSERT_TRUE(bob.Read(b));
+    EXPECT_EQ(2u, streamCount());
+
+    // one user logging out must not disturb the other
+    call<LogoutReq, LogoutResp>(
+        [this](grpc::ClientContext *ctx, const LogoutReq &req, LogoutResp *out) {
+            return stub_->Logout(ctx, req, out);
+        },
+        makeLogoutReq("alex"));
+    LoginResp last;
+    ASSERT_TRUE(alex.Read(last));
+    EXPECT_EQ(uint32_t(MT_Logout), last.messages(0).msg_type());
+    EXPECT_TRUE(waitUntil([this] { return streamCount() == 1; }));
+
+    auto broadcast = call<AdminReq, AdminResp>(
+        [this](grpc::ClientContext *ctx, const AdminReq &req, AdminResp *out) {
+            return stub_->AdminOp(ctx, req, out);
+        },
+        makeAdminReq("broadcast", "only bob"));
+    EXPECT_EQ(RespCode::OK, codeOf(broadcast));
+
+    LoginResp forBob;
+    ASSERT_TRUE(bob.Read(forBob));
+    EXPECT_EQ("only bob", forBob.messages(0).content());
+}

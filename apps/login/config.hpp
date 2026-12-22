@@ -48,7 +48,10 @@ enum KickMode
 
 struct AdminConfig
 {
-    KickMode kick_mode;
+    // default-initialized: Config::Instance() is usable before Init() (the
+    // RPC service only needs kick_mode), and an indeterminate value here
+    // made the kick-old/kick-new branch non-deterministic
+    KickMode kick_mode = KM_Init;
 };
 
 void to_json(json &j, const AdminConfig &ac);
