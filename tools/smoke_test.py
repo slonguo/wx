@@ -2,7 +2,7 @@
 """End-to-end smoke test: the real login-server binary against a real MySQL.
 
     docker compose -f confs/docker-compose.yaml up -d      # mysql 8
-    ./build_proto.sh && bazel build //...                  # binaries
+    bazel build //...                                      # binaries
     python3 tools/smoke_test.py
 
 Unlike the `bazel test` suite (which fakes the Dao and needs no database),
