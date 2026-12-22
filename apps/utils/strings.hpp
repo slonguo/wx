@@ -1,11 +1,13 @@
-#ifndef UTILS_CRYPTO_HPP
-#define UTILS_CRYPTO_HPP
+#ifndef UTILS_STRINGS_HPP
+#define UTILS_STRINGS_HPP
 
 #include <string>
 #include <stdexcept>
 #include <vector>
 #include <set>
 #include <map>
+#include <algorithm>
+#include <cctype>
 
 
 
@@ -42,12 +44,14 @@ struct SubCmdItem
 using CmdMap = map<string, set<SubCmdItem>>;
 
 void help(map<string, set<SubCmdItem>> &cmds, string command = "");
-auto isWord = [](string &cmd) { return all_of(cmd.begin(), cmd.end(), [](char c) { return isalpha(c); }); };
-auto isAlphaNum = [](string &str) { return all_of(str.begin(), str.end(), [](char c) { return isalnum(c); }); };
-auto isNum = [](string &str) { return all_of(str.begin(), str.end(), [](char c){ return isdigit(c); });};
-auto toLower = [](string &cmd) {for_each(cmd.begin(), cmd.end(), [](char &c) { c = tolower(c); });return cmd; };
-auto toUpper = [](string &cmd) {for_each(cmd.begin(), cmd.end(), [](char &c) { c = toupper(c); });return cmd; };
-auto in = [](const string &s, vector<string> &vec) -> bool { return std::any_of(vec.begin(), vec.end(), [&s](string &e) { return s == e; }); };
+// inline variables (C++17): one shared definition across TUs instead of a
+// duplicate namespace-scope definition per including translation unit
+inline auto isWord = [](string &cmd) { return all_of(cmd.begin(), cmd.end(), [](char c) { return isalpha(c); }); };
+inline auto isAlphaNum = [](string &str) { return all_of(str.begin(), str.end(), [](char c) { return isalnum(c); }); };
+inline auto isNum = [](string &str) { return all_of(str.begin(), str.end(), [](char c){ return isdigit(c); });};
+inline auto toLower = [](string &cmd) {for_each(cmd.begin(), cmd.end(), [](char &c) { c = tolower(c); });return cmd; };
+inline auto toUpper = [](string &cmd) {for_each(cmd.begin(), cmd.end(), [](char &c) { c = toupper(c); });return cmd; };
+inline auto in = [](const string &s, vector<string> &vec) -> bool { return std::any_of(vec.begin(), vec.end(), [&s](string &e) { return s == e; }); };
 
 string randGenAlpha(size_t len);
 string randGenAlphaNum(size_t len);

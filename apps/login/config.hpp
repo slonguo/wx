@@ -54,7 +54,7 @@ struct AdminConfig
 void to_json(json &j, const AdminConfig &ac);
 void from_json(const json &j, AdminConfig &ac);
 
-// see loguru.hpp for enumeration definitons
+// see loguru.hpp for enumeration definitions
 struct LogConfig
 {
     string file_name;

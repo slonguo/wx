@@ -10,7 +10,9 @@ HubStats Hub::GetHubStats()
 
 void Hub::AddMsg(string userName, shared_ptr<MsgItem> item)
 {
-    unique_lock<shared_mutex> lock(mutex_);
+    // mapper_ is only read here; the stream's own queue is thread-safe,
+    // so a shared lock is enough
+    shared_lock<shared_mutex> lock(mutex_);
     auto stream = mapper_.find(userName);
     if (stream != mapper_.end() && stream->second != nullptr)
     {
@@ -21,7 +23,9 @@ void Hub::AddMsg(string userName, shared_ptr<MsgItem> item)
 // broadcast global notifications
 void Hub::Broadcast(shared_ptr<MsgItem> item)
 {
-    unique_lock<shared_mutex> lock(mutex_);
+    // mapper_ is only read here; the streams' own queues are thread-safe,
+    // so a shared lock is enough
+    shared_lock<shared_mutex> lock(mutex_);
 
     for (auto &e : mapper_)
     {

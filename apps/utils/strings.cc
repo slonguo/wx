@@ -25,8 +25,8 @@ static const size_t kMd5Size = 32;
 
 string encode(string &str, string &key)
 {
-    pad2left(str, kPadSize, ' ');
-    pad2right(key, kPadSize, ' ');
+    pad2right(str, kPadSize, ' ');
+    pad2left(key, kPadSize, ' ');
     return md5(str + key) + bin2hex(string(str.rbegin(), str.rend()));
 }
 
@@ -41,7 +41,7 @@ bool decode(const string &str, string &key, string &dest)
         string md5Str = str.substr(0, kMd5Size);
         dest = hex2bin(str.substr(kMd5Size, str.size() - kMd5Size));
         std::reverse(dest.begin(), dest.end());
-        pad2right(key, kPadSize, ' ');
+        pad2left(key, kPadSize, ' ');
         if (md5(dest + key) != md5Str)
             return false;
         rtrim(dest, ' ');
@@ -55,14 +55,16 @@ bool decode(const string &str, string &key, string &dest)
     return false;
 }
 
-void pad2right(string &str, const size_t num, const char paddingChar)
+// pad on the left: padding chars are inserted at the front
+void pad2left(string &str, const size_t num, const char paddingChar)
 {
     if (num <= str.size())
         return;
     str.insert(str.begin(), num - str.size(), paddingChar);
 }
 
-void pad2left(string &str, const size_t num, const char paddingChar)
+// pad on the right: padding chars are appended at the back
+void pad2right(string &str, const size_t num, const char paddingChar)
 {
     if (num <= str.size())
         return;
@@ -108,13 +110,13 @@ void help(map<string, set<SubCmdItem>> &cmds, string command)
 
         if (v.size() > 1)
         {
-            pad2left(cmd, 78);
+            pad2right(cmd, 78);
             cout << "|" << cmd << "|" << endl;
             for (auto &e : v)
             {
                 auto subCmd = e.subCmd, desc = e.desc;
-                pad2left(subCmd, 20);
-                pad2left(desc, 46);
+                pad2right(subCmd, 20);
+                pad2right(desc, 46);
                 cout << "|          " << subCmd << "  " << desc << "|" << endl;
             }
         }
@@ -122,10 +124,10 @@ void help(map<string, set<SubCmdItem>> &cmds, string command)
         {
             for (auto &e : v)
             {
-                pad2left(cmd, 10);
+                pad2right(cmd, 10);
                 auto subCmd = e.subCmd, desc = e.desc;
-                pad2left(subCmd, 20);
-                pad2left(desc, 46);
+                pad2right(subCmd, 20);
+                pad2right(desc, 46);
                 cout << "|" << cmd << subCmd << "  " << desc << "|" << endl;
             }
         }
@@ -148,7 +150,7 @@ void help(map<string, set<SubCmdItem>> &cmds, string command)
 
 static const string kAlphaNums = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 static const string kAlphas = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-static const string kAalphaUppers = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+static const string kAlphaUppers = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 static const string kAlphaLowers = "abcdefghijklmnopqrstuvwxyz";
 static const string kNums = "0123456789";
 
@@ -183,6 +185,6 @@ string randGenAlpha(size_t len) { return randGen(kAlphas, len); }
 string randGenAlphaNum(size_t len) { return randGen(kAlphaNums, len); }
 string randGenNumStr(size_t len) { return randGen(kNums, len); }
 string randGenAlphaLowerCase(size_t len) { return randGen(kAlphaLowers, len); }
-string randGenAlphaUpperCase(size_t len) { return randGen(kAalphaUppers, len); }
+string randGenAlphaUpperCase(size_t len) { return randGen(kAlphaUppers, len); }
 
 } // namespace utils

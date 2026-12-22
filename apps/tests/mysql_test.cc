@@ -98,7 +98,7 @@ int main()
 		cout << "** QUERY EXAMPLE " << ++sample_count << endl;
 
 		// A multi-row data query using lambda function with row fields in parameter:
-		// (`optional` type can also be used, and `datetime` is a supoorting type is used for handing date and time)
+		// (`optional` type can also be used, and `datetime` is a supporting type is used for handling date and time)
 		my.query("select id, name, weight, birthday from person")
 			.each([](int id, string name, optional<double> weight, optional<datetime> birthday) {
 				cout << "ID: " << id << ", name: " << name;

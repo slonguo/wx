@@ -63,7 +63,7 @@ using login::BasicSession;
 using loguru::FileMode;
 using loguru::Verbosity;
 
-login::AdminHandlers adminHanlders;
+login::AdminHandlers adminHandlers;
 
 class LoginServiceImpl final : public protocol::login::v1::LoginAPI::Service
 {
@@ -237,12 +237,11 @@ public:
             mi.set_msg_type(pItem->type);
             mi.set_content(pItem->content);
 
+            // build the resp header from scratch per message instead of
+            // reusing/mutating a shared one across loop iterations
             bool isValidLogin = login::IsValidLoginType(pItem->type);
-            if(!isValidLogin)
-            {
-                SetCommonHeaderResp(header, RespCode::User_Logout_Or_Kicked_Out);
-            }
-            resp.mutable_header()->CopyFrom(header);
+            SetCommonHeaderResp(*resp.mutable_header(),
+                                isValidLogin ? RespCode::OK : RespCode::User_Logout_Or_Kicked_Out);
             resp.mutable_messages()->Add(std::move(mi));
             writer->Write(resp);
 
@@ -337,7 +336,7 @@ public:
         string msg = req->cmd();
         string f1 = req->f1();
         string f2 = req->f2();
-        adminHanlders.HandleAdminReq(msg, f1, f2, resp);
+        adminHandlers.HandleAdminReq(msg, f1, f2, resp);
         return Status::OK;
     }
 

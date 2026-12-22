@@ -71,8 +71,8 @@ bool Dao::AddRegisterInfo(const RegisterReq *req)
 bool Dao::GetUserBasicInfo(string userName, UserBasicInfo &ubi)
 {
     // for security's sake a **prepared statement** should be used with params bound.
-    // but when doing queries with prepared stamement here, 
-    // something seemd wrong with the result fetch()
+    // but when doing queries with prepared statement here, 
+    // something seemed wrong with the result fetch()
     // so direct `query` is used here. 
     // ** sophisticated ORM framework is needed when in production **
     // anyhow and fortunately, we only have a `userName` input and the pattern can be easily identified.
@@ -95,8 +95,8 @@ bool Dao::GetUserBasicInfo(string userName, UserBasicInfo &ubi)
 bool Dao::GetUserSecureInfo(string userName, UserSecureInfo &usi)
 {
     // for security's sake a **prepared statement** should be used with params bound.
-    // but when doing queries with prepared stamement here, 
-    // something seemd wrong with the result fetch()
+    // but when doing queries with prepared statement here, 
+    // something seemed wrong with the result fetch()
     // so direct `query` is used here. 
     // ** sophisticated ORM framework is needed when in production **
     // anyhow and fortunately, we only have a `userName` input and the pattern can be easily identified.
@@ -120,8 +120,8 @@ bool Dao::GetUserSecureInfo(string userName, UserSecureInfo &usi)
 bool Dao::GetUserSecureInfoByPhone(string phoneNumber, UserSecureInfo &usi)
 {
     // for security's sake a **prepared statement** should be used with params bound.
-    // but when doing queries with prepared stamement here, 
-    // something seemd wrong with the result fetch()
+    // but when doing queries with prepared statement here, 
+    // something seemed wrong with the result fetch()
     // so direct `query` is used here. 
     // ** sophisticated ORM framework is needed when in production **
     // anyhow and fortunately, we only have a `phoneNumber` input and the pattern can be easily identified.
@@ -146,8 +146,8 @@ bool Dao::GetUserSecureInfoByPhone(string phoneNumber, UserSecureInfo &usi)
 bool Dao::GetUserLastLoginInfo(string userName, UserLoginInfo &uli)
 {
     // for security's sake a **prepared statement** should be used with params bound.
-    // but when doing queries with prepared stamement here, 
-    // something seemd wrong with the result fetch()
+    // but when doing queries with prepared statement here, 
+    // something seemed wrong with the result fetch()
     // so direct `query` is used here. 
     // ** sophisticated ORM framework is needed when in production **
     // anyhow and fortunately, we only have a `userName` input and the pattern can be easily identified.
@@ -217,9 +217,12 @@ bool Dao::UpdateLogoutInfo(string userName)
 {
     shared_ptr<connection> conn = cp_.get();
     uint64_t nowT = utils::NowSec();
+    // logout_time == 0 marks the still-open session (see confs/login_db.sql default),
+    // so close it directly instead of relying on the MySQL-only
+    // `update ... order by ... limit 1` syntax
     prepared_stmt stmt(
         *conn.get(),
-        "update user_login_tab set logout_time = ? where user_name = ? order by login_time desc limit 1");
+        "update user_login_tab set logout_time = ? where user_name = ? and logout_time = 0");
     stmt.bind_param(nowT, userName);
     stmt.execute();
 

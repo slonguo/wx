@@ -40,7 +40,7 @@ private:
 
     // TODO(slonguo): We use an in-memory queue here for simplification.
     // we can use Redis BRPOPLPUSH command https://redis.io/commands/brpoplpush for decoupling, persistence and robustness etc.
-    // Persistence and stability matters. Sohpisticated queues are needed in production.
+    // Persistence and stability matters. Sophisticated queues are needed in production.
     BlockingQueue<shared_ptr<MsgItem>> bq_;
 };
 } // namespace login
