@@ -163,7 +163,7 @@
 
 代码组织如下。设计上将 `proto` 文件目录和服务逻辑分离，并没有按照 `bazel` 教程将 `proto` 文件和代码放在一起。
 
-代码采用 `C++ 1x` 编写，风格上参考 [`Envoy Proxy`](https://github.com/envoyproxy/envoy)，其中 `TODO` 或 三方依赖修改等用 `slonguo` 注释备注。
+代码采用 `C++23` 编写（2020 年初版为 `C++17`），风格上参考 [`Envoy Proxy`](https://github.com/envoyproxy/envoy)，其中 `TODO` 或 三方依赖修改等用 `slonguo` 注释备注。
 
 `proto` 做了版本的区分。
 
@@ -177,7 +177,8 @@
 .
 ├── Makefile                          # 对 bazel 构建和清理等命令的简单包装
 ├── README.md                         # 本文档
-├── WORKSPACE                         # bazel 的 workspace
+├── .bazelrc                          # 全局编译选项（clang、-std=c++23、mysql 头文件搜索路径）
+├── MODULE.bazel                      # bazel 9 的 bzlmod 模块声明（bazel_dep rules_cc）
 ├── apis                              # proto 协议和其生成文件目录
 │   ├── BUILD                         # apis 的 build 文件，供 apps 依赖
 │   ├── cpp                           # 以下是根据协议生成的 cpp 代码
@@ -210,48 +211,101 @@
 │   │   ├── admin_handlers.hpp
 │   │   ├── config.cc                 # 配置相关，对象可全 JSON 化
 │   │   ├── config.hpp
-│   │   ├── dao.cc                    # DB 连接 相关
-│   │   ├── dao.hpp
-│   │   ├── defs.hpp                  # 结构体，错误码，枚举 等定义
-│   │   ├── hub.cc                    # stream 管理，消息转发
-│   │   ├── hub.hpp
-│   │   ├── proto_helper.cc           # 对象的 proto 和 JSON 协议转换助手
-│   │   ├── proto_helper.hpp
-│   │   ├── session.hpp               # token 编解码
-│   │   └── stream.hpp                # stream 对象
+│   │   ├── dao.cc                    # DB 连接 相关
+│   │   ├── dao.hpp
+│   │   ├── dao_iface.hpp             # IDao：服务层依赖的数据访问接口（便于注入测试替身）
+│   │   ├── defs.hpp                  # 结构体，错误码，枚举 等定义
+│   │   ├── hub.cc                    # stream 管理，消息转发
+│   │   ├── hub.hpp
+│   │   ├── proto_helper.cc           # 对象的 proto 和 JSON 协议转换助手
+│   │   ├── proto_helper.hpp
+│   │   ├── service.cc                # gRPC 服务实现（从 login_server.cc 抽出，便于测试）
+│   │   ├── service.hpp
+│   │   ├── session.hpp               # token 编解码
+│   │   └── stream.hpp                # stream 对象
 │   ├── login_admin.cc                # admin app的主逻辑
 │   ├── login_client.cc               # client app的主逻辑
 │   ├── login_server.cc               # server app的主逻辑
-│   ├── tests                         # 测试相关(子目录里都是.cc文件，这里略去)
-│   │   ├── xxx.cc(omitted)           # utils 和 3rd 关联的测试
-│   └── utils                         # 工具箱
-│       ├── blocking_queue.hpp        #   阻塞队列，线程安全
-│       ├── conn_options_jsonify.cc   #   对三方mysql依赖的连接选项的 json 对象化包装
-│       ├── conn_options_jsonify.hpp
-│       ├── conn_pool.hpp             #   连接池，线程安全
-│       ├── strings.cc                #   常用字符串处理函数
-│       ├── strings.hpp
-│       └── time.hpp                  #   时间相关函数
+│   ├── tests                         # 测试相关(子目录里都是.cc文件，这里略去)
+│   │   ├── xxx.cc(omitted)           # gtest 单元测试 + 登录流程集成测试(cc_test)
+│   │   ├── fake_dao.hpp              #   IDao 的内存实现（测试替身，不连库）
+│   │   └── login_service_env.hpp     #   进程内 gRPC 测试夹具（随机端口起 server）
+│   ├── utils                         # 工具箱
+│   │   ├── blocking_queue.hpp        #   阻塞队列，线程安全
+│   │   ├── conn_options_jsonify.cc   #   对三方mysql依赖的连接选项的 json 对象化包装
+│   │   ├── conn_options_jsonify.hpp
+│   │   ├── conn_pool.hpp             #   连接池，线程安全
+│   │   ├── pool_stats.hpp            #   连接池快照（inspect 命令用）
+│   │   ├── strings.cc                #   常用字符串处理函数
+│   │   ├── strings.hpp
+│   │   └── time.hpp                  #   时间相关函数
 ├── build_proto.sh                    # proto 文件处理脚本
 ├── confs                             # 配置
-│   ├── docker-compose.yaml           #    服务的依赖组件，这里是 mysql
-│   ├── login_db.sql                  #    库表结构
-│   └── server.json                   #    server 配置
-└── mysql.BUILD                       # mysql的build，依赖处理
+│   ├── BUILD                         #    导出 server.json 等供测试当 data 依赖
+│   ├── docker-compose.yaml           #    服务的依赖组件，这里是 mysql
+│   ├── login_db.sql                  #    库表结构
+│   └── server.json                   #    server 配置
+├── third_party                       # 系统库的 bazel 包装（grpc/protobuf、mariadb、gtest）
+│   └── BUILD                         #    cc_library 形式提供 linkopts，供 apps/apis 依赖
+└── tools
+    └── smoke_test.py                 # 真 server + 真 mysql 的端到端冒烟脚本
 
 ```
 
 ### 扩展性
 
-由于使用了 `gRPC`, 代码全部使用现代 `C++`，没有调用系统特有 `API`，原则上可以跨平台，只需修改 `Bazel` 的编译项即可（主要是 `MySQL` 依赖）。
+由于使用了 `gRPC`, 代码全部使用现代 `C++`，没有调用系统特有 `API`，原则上可以跨平台，只需修改 `Bazel` 的编译项即可（主要是 `MySQL` 依赖）。2026 年已实际完成 `macOS(Apple clang) -> Linux(Omarchy, clang 23)` 的移植验证。
 
 字段枚举、接口、模式等方面都考虑到了可扩展性，基本不会影响框架改动。
 
 ### 测试
 
-* 功能性测试
-  * `apps/tests` 下的测试，主要是针对一些三方依赖(`3rd`)和工具箱(`utils`)的通用接口和使用方法测试
+* 自动化测试（`bazel test //...`，或 `make test`）：10 个 `cc_test` 目标、141 个用例，
+  用系统包 `gtest`（`//third_party:gtest{,_main}`），**不需要数据库**
+  * 纯逻辑单测：`strings`（token 编解码/填充/裁剪/随机数，以及作为 SQL 入口护栏的
+    `isAlphaNum`/`isNum` 对空串与高字节输入的判定）、`md5`、`bin2ascii`、
+    `blocking_queue`（含 `pop_for` 超时与多线程不丢消息）、`defs`（错误码文案、
+    消息类型判定、json 转换与脱敏）、`config`（配置文件解析、`kick_mode` 读写、
+    序列化不外泄 db 口令、各 getter 按值返回，并顺带校验仓库里的 `confs/server.json`）、
+    `proto_helper`/`session`（签名与 token 校验、注册字段与 schema 边界校验、
+    `mock` 数据可被服务端接受且不会吐出越界枚举值）
+  * `hub_test`：`Hub`/`StreamItem` 的注册、转发、超时取消息，以及 `DelUserIf`
+    按流身份删除（问题 3 的护栏）
+  * `conn_pool_test`：**连接池单测**。阻塞获取、获取超时、归还后唤醒等待者、
+    坏连接被新连接替掉、借方消失后的回收、以及 `ConnGuard` 在异常路径下仍归还连接
+    （问题 2 的护栏）。做法是把与 MySQL 无关的簿记部分抽成模板
+    `utils::ResourcePool`（`apps/utils/conn_pool.hpp`）并用替身资源驱动，
+    `ConnPool` 是它的 MySQL 实例化；此前这些路径只能靠代码评审
+  * `login_service_test`：**登录流程集成测试**。`LoginServiceImpl` 通过随机端口
+    起真实 gRPC server，用 `FakeDao`（`apps/tests/fake_dao.hpp`，实现 `IDao`）
+    替代 MySQL，覆盖注册/重复注册/登录/改名/广播/踢下线（kick-old、kick-new）/
+    登出/静默断连回收，以及 DB 抛异常时降级为 `INTERNAL`（问题 2 的回归）。
+    为此把服务实现从 `login_server.cc` 抽成了 `apps/login/service.{hpp,cc}`，
+    并给 `Dao`、`AdminHandlers` 加了依赖注入缝隙（`IDao`/`Hub`）
+  * 尚未覆盖：`Dao` 的真实 SQL（需要数据库，见下面的冒烟脚本）、
+    以及 `apps/tests` 下三个 `3rd` 库的 demo（`test-json`/`test-loguru`/`test-mysql`
+    仍是 `cc_binary`，只保证能编过，不参与 `bazel test`）
+* 消毒器（`.bazelrc` 里的 `--config`）：
+  * `make test-san`：UBSan 跑全量测试。它已经抓到过 `SetKickMode` 被传入越界枚举值
+    （`load of value 4242, which is not a valid value for type 'KickMode'`），
+    以及早先 `bin2ascii` 用有符号 `char` 查表导致的越界读
+  * `make test-asan`：ASan 只覆盖纯逻辑目标。预编译的系统 `libprotobuf` 未插桩，
+    其表驱动 `TcParser` 在 ASan 下会段错误，因此链接 `protobuf`/`gRPC` 的测试暂不能用
+    ASan 跑（需要以同样的插桩选项从源码构建 `protobuf`）
+  * `make test-tsan`：TSan 跑真正有共享状态的测试（`Config` 的 `shared_mutex`、
+    `Hub`、`BlockingQueue`、连接池）
+* 告警：`.bazelrc` 默认打开 `-Wall -Wextra`，当前全仓库零告警；`make werror`
+  （即 `--config=werror`）把告警升级为错误，CI 就是这么跑的
+* CI：`.github/workflows/ci.yml` 在 `archlinux` 容器里执行
+  `bazel build //... --config=werror`、`bazel test //...`、UBSan，
+  并校验已提交的 `apis/cpp/**` 与 `apis/protocol/**` 没有脱节（等价于 `make proto-check`）
+* 端到端冒烟（需要 mysql）：`docker compose -f confs/docker-compose.yaml up -d`
+  起库并导入 `confs/login_db.sql`，然后 `make smoke`（即 `python3 tools/smoke_test.py`），
+  它用真实的 `login-server`/`login-client`/`login-admin` 走一遍全流程，
+  并检查结束时 `hub` 已清空、连接池无租借残留
+* 手工功能测试
   * `login-admin` 设计出来也是为了方便对外 `apis` 接口的测试，`login-client` 中可将 `login-admin` `mock` 出来的数据手动修改测试（注意同时修改 `sign` 值）
+  * 一个 `login-client` 会话在 `login` 后会一直阻塞在读流上，`logout`/`update` 需要另开进程（这也是 README  walkthrough 用两个终端的原因）
 * 性能测试：实验中没有要求，暂无添加。由于有了 `login-admin` 的数据 `mock`，原则上可以很好的批量生成数据进行并发性能测试。
 
 
@@ -260,46 +314,54 @@
 
 ### 本地环境
 ```
-MacOS 10.15.3 (19D76)
+Omarchy (Arch Linux)
 
-clang：Apple clang version 11.0.0 (clang-1100.0.33.17)
+clang: 23.1.3, 编译标准为 C++23（统一写在 .bazelrc 里，不再需要命令行传 --cxxopt）
 
-Bazel: 2.2.0, 编译时需加选项 `--cxxopt='-std=c++17'`
+Bazel: 9.3.1（已移除 WORKSPACE 和原生 cc_* 规则，改用 bzlmod：MODULE.bazel + rules_cc）
+
+gRPC: 1.84.3, protobuf: 36.1（pacman 系统包，protoc 和 /usr/bin/grpc_cpp_plugin 由此提供）
+
+MySQL 客户端库: mariadb-libs（MariaDB Connector/C，提供 /usr/include/mysql/mysql.h 和 libmariadb.so）
+
+MySQL 服务端: docker compose 跑 mysql:8（当前 tag 解析为 8.4.x）
 ```
 
-对编译做了个简单的 `Makefile` 包装：
+安装依赖：`sudo pacman -S --needed base-devel clang bazel grpc protobuf mariadb-libs gtest python`
+
+对编译做了个简单的 `Makefile` 包装（完整列表见 `Makefile`）：
 
 ```makefile
-.PHONY: proto apis build all clean
-
-proto:
-	./build_proto.sh
-
-apis:
-	bazel build //apis:all
-
-build:
-	bazel build --cxxopt='-std=c++17' //apps:all
-
-all: proto build
-
-clean:
-	rm -rf ./apis/cpp/*
-	rm -f *.log
-	bazel clean
+proto:        ./build_proto.sh                       # 生成 protobuf/gRPC 代码
+proto-check:  生成后 git diff --exit-code apis/cpp    # 防已提交代码与 .proto 脱节（CI 用）
+build:        bazel build //apps:all
+all:          proto build
+test:         bazel test //...                        # 单测 + 集成测试，不需要数据库
+test-san:     bazel test //... --config=san           # UBSan
+test-asan:    ASan，只跑纯逻辑目标（见上文测试一节的原因说明）
+test-tsan:    TSan，只跑有共享状态的测试
+werror:       bazel build //... --config=werror       # 告警即错误（CI 用）
+smoke:        python3 tools/smoke_test.py             # 真库端到端
+all clean ...
 ```
 
-注意到由于上面提到的代码组织的模式，对 `proto` 文件需要本地编译（`build_proto.sh`），这就需要本地编译安装 `protoc` 和关联的 `grpc_cpp_plugin` 插件。如果需要协议字段检查或 `HTTP` 转 `gRPC` 或根据协议生成 `Swagger` 文档注释，需要另安装类似 `protoc-gen-validate` 和 `grpc-gateway` 生态相关的插件（这两个目前对 `Golang` 和 `Python` 支持较好，对 `C++` 支持不是很完善），另外 `proto` 的编译环境可以 `docker` 化。
+`C++23` 标准和 `clang` 工具链的选择等编译选项统一放在 `.bazelrc` 中（`build --cxxopt=-std=c++23`、
+`--repo_env=CC=clang`、`-Wall -Wextra`，以及 `san`/`asan`/`tsan`/`werror` 四个 `--config`），`Makefile` 保持干净。
+
+注意到由于上面提到的代码组织的模式，对 `proto` 文件需要本地编译（`build_proto.sh`），这就需要本地安装 `protoc` 和关联的 `grpc_cpp_plugin` 插件（`Arch` 系直接 `pacman -S protobuf grpc` 即可获得 `protoc` 和 `/usr/bin/grpc_cpp_plugin`）。如果需要协议字段检查或 `HTTP` 转 `gRPC` 或根据协议生成 `Swagger` 文档注释，需要另安装类似 `protoc-gen-validate` 和 `grpc-gateway` 生态相关的插件（这两个目前对 `Golang` 和 `Python` 支持较好，对 `C++` 支持不是很完善），另外 `proto` 的编译环境可以 `docker` 化。
 
 本实验中由于已上传了相关的 `proto` 生成文件，所以不需依赖 `protoc` 链，直接 `make build` 即可。
 
+注意 `make clean` 会删除已提交的 `apis/cpp/protocol/v1/*` 生成代码，执行 `make proto` 重新生成即可恢复。
+
 ### 三方依赖
 
-设计上尽量减少依赖或尽量使用轻量级依赖。除了`gRPC` 和 `protobuf`，还有以下依赖：
+设计上尽量减少依赖或尽量使用轻量级依赖。`gRPC`（1.84.3）和 `protobuf`（36.1）当前直接使用 `Arch` 系统包，通过 `third_party/BUILD` 的 `cc_library` 包装暴露给 `apps`/`apis`（见后文"遇到的问题"）；`MySQL` 客户端链接 `mariadb-libs`（MariaDB Connector/C，兼容官方 `mysql.h` C API）。除此之外还有以下 vendored 依赖（2026 年已刷新到上游最新版）：
 
-* [JSON](https://github.com/nlohmann/json) , 对自定义结构体的序列化和反序列化处理非常方便（自定义 `to_json` 和 `from_json`）
+* [JSON](https://github.com/nlohmann/json) (3.12.0)，对自定义结构体的序列化和反序列化处理非常方便（自定义 `to_json` 和 `from_json`）
 * [MD5](https://github.com/joyeecheung/md5)，`MD5` 处理
-* [loguru](https://github.com/emilk/loguru)，日志库
+* [loguru](https://github.com/emilk/loguru)（master, 2.2），日志库
+* [magic_enum](https://github.com/Neargye/magic_enum) (0.9.8)，枚举转字符串
 * [mysql modern cpp](https://github.com/daotrungkien/mysql-modern-cpp) `C++1x` 风格的 `MySQL` 包装。
   
 由于这几个依赖都轻量，所以直接复制到本地的 `3rd` 目录下并做了相应调整。没有用到重一些的加解密库，没有依赖缓存等组件。
@@ -308,8 +370,13 @@ clean:
 在使用 `mysql modern cpp` 过程中，出现或调整了以下几个问题：
 
 * 原工程文件是 `.sln`，可能只在 `Windows` 平台编译运行过，这里改为了 `Bazel` 的 `lib` 库（个人测试 `Mac` 平台可行），同时对相关文件做了重命名
-* 没有事务支持（对应注册用户时写三张表的操作），这个暂时没解决
-* 编译时开启了 `NO_STD_OPTIONAL`，虽然实验中已开启 `c++17` 参数，但编译这个依赖的时候还是会有大量报错，所以开启了这个宏
+* 没有事务支持（对应注册用户时写三张表的操作）—— 已补：`connection` 增加
+  `set_autocommit()/commit()/rollback()` 包装（走 `mysql_autocommit`/`mysql_commit`/
+  `mysql_rollback`），配合 `utils::TransactionGuard` 做 RAII 事务；注册路径已在真库上
+  验证过中途失败回滚（两条已插入的记录不会残留）。因为连接是池化的，
+  析构里必须把 `autocommit` 恢复成开，否则下一个借到这条连接的人会被关进事务
+* 当年在 `Apple clang 11` 上编译此依赖需开启 `NO_STD_OPTIONAL` 宏（回退到 `std::experimental::optional` polyfill）；现已在 `clang 23 / C++23` 下移除该宏，直接使用 `std::optional`
+* `C++20` 移除了 `std::iterator`，`result_iterator` 不再继承它，改为手写 `value_type`/`difference_type`/`iterator_category` 等成员；`conn_pool.hpp` 中 `what() const throw()` 改为 `noexcept`
 * 添加了对 `connect_options` 的 `JSON` 序列化/反序列化处理（`conn_options_jsonify.hpp`）
 * 头文件依赖调整
 * `MySQL` 8.x 中移除了 `my_bool` 类型，这里做了修改
@@ -403,12 +470,26 @@ cmds={login,register,update,logout}, use admin tool to generate JSON data.
 
 ## 遇到的问题
 
+2020 年初版（`macOS`）：
+
 * 运行时，需关闭本地代理([issue](https://github.com/grpc/grpc/issues/9989))；
 * 添加 `mysql` 的 `mysqlclient` 依赖在 `Mac` 下一直添加不上，可能是当前的 `MacOS` 下系统包含路径不对，通过这里的方法来[解决](https://stackoverflow.com/questions/58908156/why-bazel-not-search-system-include-paths)；
 * `MacOS` 下用 `std::chrono` 相关的接口(`time_since_epoch`)获取当前时间戳，似乎有点[问题](https://stackoverflow.com/questions/45882606/why-does-clang-g-not-giving-correct-microseconds-output-for-chronohigh-res?noredirect=1&lq=1)（`time.hpp`）,不过这个不影响实验；
 * `protobuf` 的 `MessageToJsonString` 函数在转换 `proto` 为 `JSON` 时，`uint64` 类型的值会被[转为字符串](https://github.com/protocolbuffers/protobuf/issues/2679)；
 * `protoc` 本地生成的 `cpp` 文件和 `Bazel` 里生成的可能会因为版本不一致出现不兼容[问题](https://github.com/protocolbuffers/protobuf/issues/7137
 )。
+
+2026 年移植到 `Omarchy (Arch Linux)`：
+
+* `Bazel` 9 已彻底移除 `WORKSPACE` 与原生 `cc_*` 规则：迁移到 `MODULE.bazel`（bzlmod），且所有 `BUILD` 需要显式 `load("@rules_cc//cc:defs.bzl", "cc_library", "cc_binary")`；
+* `cc_library` 的 `copts` 不向依赖方传递、`includes` 又不接受绝对路径，而 `mysqlplus.h` 用尖括号引用 `mysql.h`：在 `.bazelrc` 全局加 `--cxxopt=-isystem` `--cxxopt=/usr/include/mysql` 解决（对应上面 `Mac` 下 `mysqlclient` 头文件路径问题的 `Linux` 方案）；
+* `MariaDB Connector/C`（`mariadb-libs`）不支持 `MySQL` 8 默认的 `caching_sha2_password` 认证插件，服务端需退回 `mysql_native_password`。且当前本地 `mysql:8` 镜像已解析为 8.4.x，其中 `--default-authentication-plugin` 选项已被移除（替代项是 `--authentication-policy`），而 `mysql_native_password` 插件在 8.4 默认禁用（`--mysql-native-password` 默认 `OFF`）—— 直接设 `--authentication-policy=mysql_native_password` 会报 `Option --authentication-policy is set to an invalid value` 导致 `mysqld` 启动失败（崩溃循环还会把数据卷留成半初始化状态，需 `docker compose down -v` 重建）。`docker-compose.yaml` 最终写法：`command: --mysql-native-password=ON --authentication-policy=mysql_native_password`；
+* `Arch` 上 `grpc_cpp_plugin` 位于 `/usr/bin/grpc_cpp_plugin`（`build_proto.sh` 已相应更新）；
+* `Arch` 的 `libgrpc++.so` 把 `absl` 静态链入自身，但生成代码（`.pb.cc`/`.grpc.pb.cc` 的内联模板）直接引用 `absl::*`/`utf8_range` 符号，链接期出现大量未定义引用：`third_party/BUILD` 的 `linkopts` 由 `pkg-config --libs protobuf grpc++ grpc` 生成完整闭包；
+* 旧的 `apis/cpp` 生成文件会被 `protobuf` 36 的运行时版本校验拒绝，且引用 `gRPC` 1.27 的内部头 `grpcpp/impl/codegen/*`，必须用当前工具链 `make proto` 重新生成并入库；
+* `protobuf` 36：`JsonPrintOptions::always_print_primitive_fields` 更名为 `always_print_fields_with_no_presence`；`JsonStringToMessage` 改为返回 `absl::Status`（用 `code()`/`message()`，不再是 `error_code()`/`error_message()`，注意与 `grpc::Status` 区分）；
+* `gRPC` 1.84 时代 `<grpc++/grpc++.h>` 兼容头和 `grpc::string` 已不可用，改用 `<grpcpp/grpcpp.h>` 和 `std::string`；
+* 老测试自身的小问题借机修复：`test-json` 对缺失字段 `get<int>()` 会抛 `type_error.302` 直接 abort（用旧版 3.7.3 头文件同样复现，属老 bug），已加 `try/catch`；`test-mysql` 中 `update person set avatar = floor(rand()*10)` 是故意的随机改数，非幂等属预期。
 
 ## 扩展
 
