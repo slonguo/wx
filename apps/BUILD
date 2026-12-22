@@ -1,4 +1,4 @@
-load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 
 # https://docs.bazel.build/versions/master/be/c-cpp.html#cc_library
 cc_library(
@@ -162,14 +162,70 @@ cc_library(
 
 
 
-# https://docs.bazel.build/versions/master/be/c-cpp.html#cc_binary
+# ---------------------------------------------------------------------------
+# Tests
+#
+# Tests are cc_test rules, so `bazel test //...` builds and runs them (the
+# old form was a main()-print-and-exit-0 binary per file: bazel could not run
+# it as a test, and it reported success even when the output was wrong).
+# Unit tests cover the pure logic (utils, defs, config, proto_helper/session,
+# hub/stream); login_service_test drives the real gRPC service end to end.
+# GoogleTest comes from the system package: //third_party:gtest{,_main}.
+# ---------------------------------------------------------------------------
 
-cc_binary(
-    name = "test-md5",
-    srcs = ["tests/md5_test.cc"],
-    deps = [":3rd_md5"],
+cc_test(
+    name = "strings_test",
+    srcs = ["tests/strings_test.cc"],
+    deps = [
+        ":3rd_md5",
+        ":utils_strings",
+        "//third_party:gtest",
+        "//third_party:gtest_main",
+    ],
 )
 
+cc_test(
+    name = "md5_test",
+    srcs = ["tests/md5_test.cc"],
+    deps = [
+        ":3rd_md5",
+        "//third_party:gtest",
+        "//third_party:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "bin2ascii_test",
+    srcs = ["tests/bin2ascii_test.cc"],
+    deps = [
+        ":3rd_bin2ascii",
+        "//third_party:gtest",
+        "//third_party:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "config_test",
+    srcs = ["tests/config_test.cc"],
+    data = ["//confs:server.json"],
+    deps = [
+        ":3rd_json",
+        ":3rd_loguru",
+        ":3rd_mysqlplus",
+        ":login_config",
+        "//third_party:gtest",
+        "//third_party:gtest_main",
+    ],
+)
+
+# ---------------------------------------------------------------------------
+# Demos of the vendored libraries (`3rd`), not tests: they only print, and
+# test-mysql additionally needs a live database plus a `person` table that
+# lives outside this repo. They stay cc_binary so `bazel test` does not
+# pretend to verify them; `bazel build //...` still keeps them compiling.
+# ---------------------------------------------------------------------------
+
+# https://docs.bazel.build/versions/master/be/c-cpp.html#cc_binary
 cc_binary(
     name = "test-json",
     srcs = ["tests/json_test.cc"],
@@ -190,39 +246,6 @@ cc_binary(
     srcs = ["tests/mysql_test.cc"],
     copts = [],
     deps = [":3rd_mysqlplus"],
-)
-
-
-# https://docs.bazel.build/versions/master/be/c-cpp.html#cc_binary
-cc_binary(
-    name = "test-config",
-    srcs = ["tests/config_test.cc"],
-    copts = [],
-    deps = [
-        ":login_config",
-        ":3rd_json",
-        ":3rd_loguru",
-        ":3rd_mysqlplus",
-    ],
-)
-
-# https://docs.bazel.build/versions/master/be/c-cpp.html#cc_binary
-cc_binary(
-    name = "test-bin2ascii",
-    srcs = ["tests/bin2ascii_test.cc"],
-    copts = [],
-    deps = [
-        ":3rd_bin2ascii",
-    ],
-)
-
-
-# https://docs.bazel.build/versions/master/be/c-cpp.html#cc_binary
-cc_binary(
-    name = "test-strings",
-    srcs = ["tests/strings_test.cc"],
-    copts = [],
-    deps = [":utils_strings"],
 )
 
 cc_binary(

@@ -1,6 +1,6 @@
 
 
-.PHONY: proto apis build all clean
+.PHONY: proto apis build all test clean
 
 proto:
 	./build_proto.sh
@@ -12,6 +12,10 @@ build:
 	bazel build //apps:all
 
 all: proto build
+
+# unit + integration tests (gtest); no database needed
+test:
+	bazel test //...
 
 clean:
 	rm -rf ./apis/cpp/*
