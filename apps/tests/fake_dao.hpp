@@ -2,11 +2,13 @@
 #define LOGIN_TESTS_FAKE_DAO_HPP
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -20,6 +22,7 @@ namespace tests
 using std::string;
 using std::uint64_t;
 using std::vector;
+using std::chrono::milliseconds;
 
 // In-memory IDao used by the service tests: no database, no connection pool.
 //
@@ -205,6 +208,19 @@ public:
 
     bool AddLoginInfo(const LoginReq *req, uint64_t &loginRowId) override
     {
+        // test hook: stall inside the insert, which the service calls
+        // between the hub check and the hub install. Outside the fake's own
+        // lock, so only the doLogin prologue is widened, not every call.
+        milliseconds delay;
+        {
+            std::lock_guard<std::mutex> g(mutex_);
+            delay = addLoginInfoDelay_;
+        }
+        if (delay.count() > 0)
+        {
+            std::this_thread::sleep_for(delay);
+        }
+
         std::lock_guard<std::mutex> g(mutex_);
         maybeThrow("AddLoginInfo");
         ++calls_["AddLoginInfo"];
@@ -278,6 +294,14 @@ public:
     {
         std::lock_guard<std::mutex> g(mutex_);
         throwOnCalls_ = v;
+    }
+
+    // widen the login prologue's window between hub check and hub install
+    // (the concurrent-login regression test for docs/issues.md issue 4)
+    void setAddLoginInfoDelay(milliseconds d)
+    {
+        std::lock_guard<std::mutex> g(mutex_);
+        addLoginInfoDelay_ = d;
     }
 
     // ---- observation ------------------------------------------------------
@@ -373,6 +397,7 @@ private:
     bool failUpdateUserBasicInfo_ = false;
     bool hideUserFromUpdate_ = false;
     bool throwOnCalls_ = false;
+    milliseconds addLoginInfoDelay_{0};
 };
 
 } // namespace tests

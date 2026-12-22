@@ -1,7 +1,10 @@
 #include "service.hpp"
 
+#include <array>
 #include <chrono>
+#include <functional>
 #include <memory>
+#include <mutex>
 
 #include "apps/3rd/json.hpp"
 #include "apps/3rd/loguru.hpp"
@@ -29,6 +32,25 @@ using login::StreamItem;
 using login::UserBasicInfo;
 using login::UserLoginInfo;
 using login::UserSecureInfo;
+
+namespace
+{
+// docs/issues.md issue 4: doLogin's GetUser -> kick -> AddLoginInfo ->
+// AddUser prologue is a check-then-act on the hub entry, and doLogout's
+// resolve -> notify -> remove is the same. Two concurrent logins of one
+// user used to be able to both pass the "not logged in" check; the loser
+// overwrote the hub entry and its session became a zombie - login row
+// never closed, handler never told. One mutex per user name serialises
+// the whole sequence; a fixed stripe table keeps that lock itself
+// lock-free and spares us per-entry lifetime bookkeeping.
+constexpr size_t kLoginStripeCount = 256;
+std::array<std::mutex, kLoginStripeCount> gLoginStripes;
+
+std::mutex &sessionStripeFor(const string &userName)
+{
+    return gLoginStripes[std::hash<string>{}(userName) % kLoginStripeCount];
+}
+} // namespace
 
 LoginServiceImpl::LoginServiceImpl()
     : LoginServiceImpl(Dao::Instance(), Hub::Instance())
@@ -174,14 +196,21 @@ Status LoginServiceImpl::doLogin(ServerContext *ctx, const LoginReq *req, Server
         return replyAndEnd(resp);
     }
 
+    // Serialise this user's check -> kick -> register sequence against any
+    // concurrent login or logout of the same user (both take this stripe).
+    // Deliberately held across the prologue's DB calls; released below,
+    // before the push loop, which lives for the whole session.
+    std::unique_lock<std::mutex> userLock(sessionStripeFor(userName));
+
     // if user is already logged in
     // 1. check kick mode, if it's kick old then
-    //      1. get his last login info
-    //      2. update last logout time
-    //      3. send a kickout message to previous stream
-    //      4. drain old stream
+    //      1. get his last login info (abort before touching anything if
+    //         that fails - old session and DB stay untouched)
+    //      2. after the new session is installed, close the old row and
+    //         send the kickout message to the previous stream
     // 2. else return already logged in
-    if (auto oldStream = hub_.GetUser(userName))
+    shared_ptr<StreamItem> oldStream = hub_.GetUser(userName);
+    if (oldStream != nullptr)
     {
 
         auto kickMode = Config::Instance().GetKickMode();
@@ -198,17 +227,15 @@ Status LoginServiceImpl::doLogin(ServerContext *ctx, const LoginReq *req, Server
                 resp.mutable_header()->CopyFrom(header);
                 return replyAndEnd(resp);
             }
-
-            // close the kicked session's own row, not whatever row happens
-            // to be open for this user name
-            dao_.UpdateLogoutInfo(userName, oldStream->SessionId());
-
-            string deviceS = jsonForLog(deviceInfo);
-
-            LOG_F(INFO, "kickout resp msg for %s:\n%s", userName.c_str(), deviceS.c_str());
-            shared_ptr<MsgItem> pMsg = make_shared<MsgItem>(MsgType::MT_KickedOut, deviceS);
-
-            hub_.AddMsg(userName, pMsg);
+            // the stamp and the kick message are deferred until the new
+            // stream is installed, below. Posted any earlier, the victim
+            // drains its queue and endSession's DelUserIf erases the hub
+            // entry it still legitimately holds - leaving the hub empty
+            // for the whole of AddLoginInfo's duration, until AddUser
+            // repopulates it. That window also made the identity check in
+            // DelUserIf ("an old handler must not evict the newer
+            // session's entry") unachievable: replacement has to precede
+            // the drain for it to mean anything.
         }
         else
         {
@@ -235,9 +262,34 @@ Status LoginServiceImpl::doLogin(ServerContext *ctx, const LoginReq *req, Server
 
     hub_.AddUser(userName, userStream);
 
-    // for new stream, send user basic info
+    // now that the mapper points at the new session, retire the old one:
+    // close the kicked session's own row, not whatever row happens to be
+    // open for this user name, and tell its stream it is out. Address the
+    // session we checked, never the hub's name mapping - that points at
+    // the new session by now. The old handler drains the kick and leaves through
+    // endSession, where DelUserIf sees the replaced entry and no-ops.
+    if (oldStream != nullptr)
+    {
+        if (!dao_.UpdateLogoutInfo(userName, oldStream->SessionId()))
+        {
+            LOG_F(ERROR, "could not stamp logout_time for the kicked session of %s (row %llu)",
+                  userName.c_str(), static_cast<unsigned long long>(oldStream->SessionId()));
+        }
+
+        string deviceS = jsonForLog(deviceInfo);
+        LOG_F(INFO, "kickout resp msg for %s:\n%s", userName.c_str(), deviceS.c_str());
+        oldStream->AddMsgItem(make_shared<MsgItem>(MsgType::MT_KickedOut, deviceS));
+    }
+
+    // for new stream, send user basic info. Posted directly to our own
+    // stream (which we hold), not by name through the hub.
     shared_ptr<MsgItem> pBasic = make_shared<MsgItem>(MsgType::MT_LoginSucceed, json(ubi).dump(4));
-    hub_.AddMsg(userName, pBasic);
+    userStream->AddMsgItem(pBasic);
+
+    // End of the critical section: the session is published and greeted.
+    // The push loop below runs for the session's whole lifetime and must
+    // not hold the stripe - it would block every later login of this user.
+    userLock.unlock();
 
     // wake up at least this often to notice a client that died without
     // going through logout (blocking pop() would strand this handler,
@@ -405,13 +457,16 @@ Status LoginServiceImpl::doLogout([[maybe_unused]] ServerContext *ctx, const Log
     // Resolve the stream first, so the message and the removal address the
     // same session: the unconditional DelUser could evict a *newer* login's
     // entry while its own handler was still running - the identity check
-    // DelUserIf exists for. (AddMsg and DelUserIf are still not atomic
-    // against a concurrent login; that is docs/issues.md issue 4.)
+    // DelUserIf exists for. The notify-and-remove below runs under the same
+    // per-user stripe as the login prologue, so it is atomic against a
+    // concurrent login (docs/issues.md issue 4): a logout can no longer
+    // deliver its message into a session that logged in a moment later.
+    std::unique_lock<std::mutex> userLock(sessionStripeFor(userName));
     shared_ptr<StreamItem> stream = hub_.GetUser(userName);
-    shared_ptr<MsgItem> pItem = make_shared<MsgItem>(MsgType::MT_Logout, "user logout request");
-    hub_.AddMsg(userName, pItem);
     if (stream != nullptr)
     {
+        // post to the resolved stream itself, not by name through the hub
+        stream->AddMsgItem(make_shared<MsgItem>(MsgType::MT_Logout, "user logout request"));
         hub_.DelUserIf(userName, stream);
     }
 

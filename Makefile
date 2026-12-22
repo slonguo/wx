@@ -30,7 +30,12 @@ test-asan:
 	bazel test $(ASAN_TARGETS) --config=asan
 
 # ThreadSanitizer over the tests that actually exercise the shared state
-# (Config's shared_mutex, Hub, BlockingQueue, the connection pool)
+# (Config's shared_mutex, Hub, BlockingQueue, the connection pool).
+# login_service_test is deliberately not here: it drives real gRPC, and the
+# prebuilt system gRPC/absl are not TSan-instrumented, so their internal
+# synchronisation reads as dozens of unfixable data races (same constraint
+# that keeps them out of ASan). The stripe-lock regression test still runs
+# in the plain suite, and Hub/BlockingQueue stay covered here by hub_test.
 TSAN_TARGETS = \
 	//apps:blocking_queue_test \
 	//apps:config_test \

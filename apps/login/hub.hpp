@@ -45,6 +45,9 @@ public:
     void AddMsg(string, shared_ptr<MsgItem>);
     void Broadcast(shared_ptr<MsgItem>);
     shared_ptr<StreamItem> GetUser(string);
+    // callers that pair this with GetUser must serialise the pair per user
+    // name themselves - see the stripe lock in service.cc (issue 4); the
+    // hub only guarantees each operation is individually consistent
     void AddUser(string, shared_ptr<StreamItem>);
     void DelUser(string);
     // erase only if the mapped stream is still `stream`; an old handler

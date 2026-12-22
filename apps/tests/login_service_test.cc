@@ -7,8 +7,11 @@
 // fixes introduced: DB exceptions surfacing as INTERNAL instead of
 // std::terminate (issue 2) and a vanished client being cleaned up (issue 3).
 
+#include <barrier>
 #include <chrono>
+#include <memory>
 #include <string>
+#include <thread>
 
 #include <gtest/gtest.h>
 #include <grpcpp/grpcpp.h>
@@ -23,6 +26,7 @@ using namespace login;
 using login::tests::kReadTimeout;
 using login::tests::kSettleTimeout;
 using login::tests::LoginServiceTest;
+using login::tests::LoginStream;
 using login::tests::waitUntil;
 
 namespace
@@ -522,6 +526,88 @@ TEST_F(LoginServiceTest, KickOldWithoutALoginRowReportsInternalDbError)
     EXPECT_EQ(RespCode::Internal_DB_Error, codeOf(resp));
     EXPECT_EQ(0u, dao_->callCount("UpdateLogoutInfo")) << "nothing may be stamped when the kick aborts";
     EXPECT_EQ(1u, streamCount());
+}
+
+TEST_F(LoginServiceTest, ConcurrentLoginsOfOneUserInstallExactlyOneSession)
+{
+    // docs/issues.md issue 4: GetUser and AddUser were not atomic, so two
+    // concurrent logins of one user could both pass the "not logged in"
+    // check. The loser overwrote the hub entry and its session became a
+    // zombie: no kick ever arrived, its login row stayed open as long as
+    // the client held the stream, and its handler was never told. The
+    // per-user-name stripe lock serialises the prologue.
+    Config::Instance().SetKickMode(KM_KickOld);
+    registerUser("alex", "15512345678");
+
+    // widen the window the race used to slip through: every login dwells
+    // inside AddLoginInfo, between the hub check and the hub install
+    dao_->setAddLoginInfoDelay(std::chrono::milliseconds(100));
+
+    constexpr int kRacers = 4;
+    struct Outcome
+    {
+        bool hello = false;
+        bool kicked = false;
+    };
+    std::vector<std::unique_ptr<LoginStream>> streams(kRacers);
+    std::vector<Outcome> outcomes(kRacers);
+    std::barrier fire(kRacers);
+
+    std::vector<std::thread> racers;
+    racers.reserve(kRacers);
+    for (int i = 0; i < kRacers; ++i)
+    {
+        racers.emplace_back([&, i] {
+            fire.arrive_and_wait();
+            streams[i] = std::make_unique<LoginStream>(*stub_, makeLoginReq("alex", ST_Android));
+            LoginResp hello;
+            outcomes[i].hello = streams[i]->ReadType(MT_LoginSucceed, hello);
+            LoginResp kick;
+            // the last install is never kicked; its read runs out the clock
+            outcomes[i].kicked = streams[i]->ReadType(MT_KickedOut, kick, std::chrono::milliseconds(4000));
+            streams[i]->Finish();
+        });
+    }
+
+    // while every client is still connected, exactly the logins that were
+    // replaced have closed their rows. Before the fix nobody was kicked,
+    // nobody's handler exited, and every row stayed open for the full
+    // 4 s kick-read window below, so this poll fails instead of passing
+    // accidentally. The result is only asserted after the joins: an ASSERT
+    // here would unwind past joinable threads into ~std::thread.
+    const bool rowsSettledInWindow =
+        waitUntil([this] { return dao_->openLoginRows("alex").size() == 1; },
+                  std::chrono::milliseconds(3000));
+    const size_t hubDuringWindow = streamCount();
+
+    for (auto &t : racers)
+    {
+        t.join();
+    }
+
+    ASSERT_TRUE(rowsSettledInWindow)
+        << "every session but the last must close its own login row";
+    EXPECT_EQ(1u, hubDuringWindow) << "the hub may hold exactly one session per user";
+
+    for (int i = 0; i < kRacers; ++i)
+    {
+        EXPECT_TRUE(outcomes[i].hello) << "racer " << i << " never saw its LoginSucceed";
+    }
+    int survivors = 0;
+    for (auto &o : outcomes)
+    {
+        survivors += o.kicked ? 0 : 1;
+    }
+    EXPECT_EQ(1, survivors) << "exactly the last install may stay connected";
+
+    // and the survivor is reaped on disconnect like any other session
+    for (auto &stream : streams)
+    {
+        stream->Cancel();
+    }
+    EXPECT_TRUE(waitUntil([this] { return streamCount() == 0; }));
+    EXPECT_TRUE(waitUntil([this] { return dao_->openLoginRows("alex").empty(); }));
+    EXPECT_EQ(kRacers, dao_->callCount("AddLoginInfo"));
 }
 
 TEST_F(LoginServiceTest, AVanishedClientIsReapedWithoutALogout)
