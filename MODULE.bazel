@@ -6,3 +6,11 @@ module(
 # Bazel 9 removed the WORKSPACE file and the native cc_* rules;
 # cc_library / cc_binary now come from rules_cc.
 bazel_dep(name = "rules_cc", version = "0.2.28")
+
+# The grpc++/protobuf link closure (~85 -labsl_* flags) is asked from the
+# host's pkg-config at fetch time instead of being hand-copied into
+# third_party/BUILD, which broke on every protobuf/abseil upgrade.
+# Consumers keep using //third_party:grpcpp, an alias for the generated
+# repo (see //third_party:system_libs.bzl).
+grpcpp_repo = use_repo_rule("//third_party:system_libs.bzl", "grpcpp_repo")
+grpcpp_repo(name = "system_grpcpp")
