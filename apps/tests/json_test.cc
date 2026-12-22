@@ -130,8 +130,17 @@ void testMisc()
     };
     for (auto s : elts)
     {
-        json j = json::parse(s);
-        cout << j["kick_mode"].get<int>() << endl;
+        // missing-key entries yield null -> get<int>() throws type_error.302;
+        // catch so the whole sample list still gets exercised
+        try
+        {
+            json j = json::parse(s);
+            cout << j["kick_mode"].get<int>() << endl;
+        }
+        catch (const json::exception &e)
+        {
+            cout << "skipped " << s << ": " << e.what() << endl;
+        }
     }
 }
 

@@ -9,7 +9,7 @@ apis:
 	bazel build //apis:all
 
 build:
-	bazel build --cxxopt='-std=c++17' //apps:all
+	bazel build //apps:all
 
 all: proto build
 

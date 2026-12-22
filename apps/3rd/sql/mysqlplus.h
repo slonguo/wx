@@ -50,13 +50,9 @@ Macro Flags:
 #include "polyfill/datetime.h"
 
 
-// Fix(slonguo): uncomment the following #define would 
-// cause multiple errors when compiling on MacOS 10.15.3 (19D76)
-// with clang info:
-// Apple clang version 11.0.0 (clang-1100.0.33.17)
-// Target: x86_64-apple-darwin19.3.0
-// Thread model: posix
-#define NO_STD_OPTIONAL
+// Fix(slonguo): NO_STD_OPTIONAL (polyfill std::experimental::optional)
+// was only needed to work around an Apple clang 11 / macOS 10.15 build
+// error back in 2020. On Clang 23 / C++23 we use std::optional directly.
 
 #ifndef NO_STD_OPTIONAL
 #include <optional>
@@ -172,8 +168,17 @@ namespace daotk {
 
 
 		// iterator class that can be used for iterating returned result rows
+		// (the former std::iterator base class was removed in C++20; the
+		// member typedefs it used to inject are now declared explicitly)
 		template <typename... Values>
-		class result_iterator : std::iterator<std::random_access_iterator_tag, std::tuple<Values...>, int> {
+		class result_iterator {
+		public:
+			using value_type = std::tuple<Values...>;
+			using difference_type = int;
+			using iterator_category = std::random_access_iterator_tag;
+			using pointer = void*;
+			using reference = void*;
+
 		protected:
 			result* res;
 			std::shared_ptr<std::tuple<Values...>> data;

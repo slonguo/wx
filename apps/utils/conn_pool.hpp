@@ -25,7 +25,7 @@ using std::shared_ptr;
 using utils::DBConfig;
 struct ConnectionPoolFull : std::exception
 {
-    char const *what() const throw()
+    char const *what() const noexcept
     {
         return "connection pool full";
     };
@@ -33,7 +33,7 @@ struct ConnectionPoolFull : std::exception
 
 struct ConnectionAllocationFail : std::exception
 {
-    char const *what() const throw()
+    char const *what() const noexcept
     {
         return "connection allocation fail";
     };

@@ -67,7 +67,7 @@ int main()
 		// 1) queries can be passed using convenient printf-style
 		// 2) `optional` type can be used to know whether the returned value is available
 		auto avg_weight = my.query("select avg(weight) from person where avatar >= %d or weight <= %f", 2, 70.5)
-							.get_value<optional<double>>();
+							.get_value<std::optional<double>>();
 		if (avg_weight)
 			cout << "Mean weight: " << *avg_weight << endl;
 		else cout << "No max weight value" << endl;
@@ -80,7 +80,7 @@ int main()
 		// Example showing how to getting back multiple typed values in a row:
 		int id;
 		string name;
-		optional<double> weight;
+		std::optional<double> weight;
 
 		auto res = my.query("select id, name, weight from person where id = %d", 3);
 		if (!res.is_empty()) {
@@ -100,7 +100,7 @@ int main()
 		// A multi-row data query using lambda function with row fields in parameter:
 		// (`optional` type can also be used, and `datetime` is a supporting type is used for handling date and time)
 		my.query("select id, name, weight, birthday from person")
-			.each([](int id, string name, optional<double> weight, optional<datetime> birthday) {
+			.each([](int id, string name, std::optional<double> weight, std::optional<datetime> birthday) {
 				cout << "ID: " << id << ", name: " << name;
 				if (weight) cout << ", weight: " << *weight;
 				if (birthday) cout << ", birthday: " << birthday->to_sql();
@@ -118,7 +118,7 @@ int main()
 		// Another way to iterate through rows using a container-like object:
 		// (Note that unsuccessful/no-result queries will return an empty container)
 		res = my.query("select id, name, weight from person");
-		for (auto& row : res.as_container<int, string, optional<double>>()) {
+		for (auto& row : res.as_container<int, string, std::optional<double>>()) {
 			weight.reset();
 			tie(id, name, weight) = row;
 
@@ -158,7 +158,7 @@ int main()
 		
 		cout << datasets[0].get_value<int>(0) << endl;
 		
-		datasets[1].each([](int id, string name, optional<double> weight) {
+		datasets[1].each([](int id, string name, std::optional<double> weight) {
 			cout << "ID: " << id << ", name: " << name;
 			if (weight) cout << ", weight: " << *weight;
 			cout << endl;

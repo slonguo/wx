@@ -1,7 +1,7 @@
 #include <string>
 #include <memory>
 
-#include <grpc++/grpc++.h>
+#include <grpcpp/grpcpp.h>
 #include <google/protobuf/util/json_util.h>
 
 #include "apis/cpp/protocol/v1/login.grpc.pb.h"
@@ -71,7 +71,8 @@ public:
     LoginServiceImpl()
     {
         options.add_whitespace = true;
-        options.always_print_primitive_fields = true;
+        // protobuf >= 26 renamed always_print_primitive_fields
+        options.always_print_fields_with_no_presence = true;
         options.preserve_proto_field_names = true;
     }
 
@@ -263,7 +264,7 @@ public:
             {
                 // something abnormal
                 LOG_F(ERROR, "oops!! anomaly captured, user:%s stream use_count == 1", userName.c_str());
-                return Status(StatusCode::INTERNAL, grpc::string("old user[" + userName + "] stream not destructed"));
+                return Status(StatusCode::INTERNAL, std::string("old user[" + userName + "] stream not destructed"));
             }
         }
 

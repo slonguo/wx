@@ -1,0 +1,17 @@
+# Clang 23 is the project compiler (it uses GCC's libstdc++ on Arch).
+# --repo_env affects C++ toolchain auto-detection (repo phase);
+# --action_env makes CC visible to compile actions.
+common --repo_env=CC=clang
+build --action_env=CC=clang
+
+# C++23 (was: --cxxopt='-std=c++17' passed from the Makefile)
+build --cxxopt=-std=c++23
+
+# mysqlplus.h does `#include <mysql.h>`, which is not on clang's default
+# search path: MariaDB Connector/C headers live in /usr/include/mysql.
+# The include path is set globally because cc_library `copts` do not
+# propagate to dependents (login_dao includes mysqlplus.h but only gets
+# the mysql headers transitively through login_config -> 3rd_mysqlplus,
+# which is how the old @usr_local repo's `includes` used to work).
+build --cxxopt=-isystem
+build --cxxopt=/usr/include/mysql

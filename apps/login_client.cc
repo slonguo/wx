@@ -50,7 +50,8 @@ public:
             {"logout", &LoginClient::onLogout},
         };
         printOp.add_whitespace = true;
-        printOp.always_print_primitive_fields = true;
+        // protobuf >= 26 renamed always_print_primitive_fields
+        printOp.always_print_fields_with_no_presence = true;
         printOp.preserve_proto_field_names = true;
     }
 
@@ -84,7 +85,8 @@ private:
         LoginReq req;
         auto status = JsonStringToMessage(data, &req, parseOp);
         if(!status.ok()){
-            cout << endl << "grpc status code:" << status.error_code() << ", msg:" << status.error_message() << endl;
+            // JsonStringToMessage returns absl::Status in protobuf 36.x
+            cout << endl << "grpc status code:" << status.code() << ", msg:" << status.message() << endl;
             return;
         }
         

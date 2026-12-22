@@ -7,24 +7,24 @@
 #include "login.pb.h"
 
 #include <functional>
-#include <grpc/impl/codegen/port_platform.h>
-#include <grpcpp/impl/codegen/async_generic_service.h>
-#include <grpcpp/impl/codegen/async_stream.h>
-#include <grpcpp/impl/codegen/async_unary_call.h>
-#include <grpcpp/impl/codegen/client_callback.h>
-#include <grpcpp/impl/codegen/client_context.h>
-#include <grpcpp/impl/codegen/completion_queue.h>
-#include <grpcpp/impl/codegen/message_allocator.h>
-#include <grpcpp/impl/codegen/method_handler.h>
-#include <grpcpp/impl/codegen/proto_utils.h>
-#include <grpcpp/impl/codegen/rpc_method.h>
-#include <grpcpp/impl/codegen/server_callback.h>
-#include <grpcpp/impl/codegen/server_callback_handlers.h>
-#include <grpcpp/impl/codegen/server_context.h>
-#include <grpcpp/impl/codegen/service_type.h>
-#include <grpcpp/impl/codegen/status.h>
-#include <grpcpp/impl/codegen/stub_options.h>
-#include <grpcpp/impl/codegen/sync_stream.h>
+#include <grpcpp/generic/async_generic_service.h>
+#include <grpcpp/support/async_stream.h>
+#include <grpcpp/support/async_unary_call.h>
+#include <grpcpp/support/client_callback.h>
+#include <grpcpp/client_context.h>
+#include <grpcpp/completion_queue.h>
+#include <grpcpp/support/message_allocator.h>
+#include <grpcpp/support/method_handler.h>
+#include <grpcpp/impl/proto_utils.h>
+#include <grpcpp/impl/rpc_method.h>
+#include <grpcpp/support/server_callback.h>
+#include <grpcpp/impl/server_callback_handlers.h>
+#include <grpcpp/server_context.h>
+#include <grpcpp/impl/service_type.h>
+#include <grpcpp/support/status.h>
+#include <grpcpp/support/stub_options.h>
+#include <grpcpp/support/sync_stream.h>
+#include <grpcpp/ports_def.inc>
 
 namespace protocol {
 namespace login {
@@ -76,71 +76,23 @@ class LoginAPI final {
     std::unique_ptr< ::grpc::ClientAsyncResponseReaderInterface< ::protocol::login::v1::AdminResp>> PrepareAsyncAdminOp(::grpc::ClientContext* context, const ::protocol::login::v1::AdminReq& request, ::grpc::CompletionQueue* cq) {
       return std::unique_ptr< ::grpc::ClientAsyncResponseReaderInterface< ::protocol::login::v1::AdminResp>>(PrepareAsyncAdminOpRaw(context, request, cq));
     }
-    class experimental_async_interface {
+    class async_interface {
      public:
-      virtual ~experimental_async_interface() {}
+      virtual ~async_interface() {}
       virtual void Register(::grpc::ClientContext* context, const ::protocol::login::v1::RegisterReq* request, ::protocol::login::v1::RegisterResp* response, std::function<void(::grpc::Status)>) = 0;
-      virtual void Register(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::RegisterResp* response, std::function<void(::grpc::Status)>) = 0;
-      #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
       virtual void Register(::grpc::ClientContext* context, const ::protocol::login::v1::RegisterReq* request, ::protocol::login::v1::RegisterResp* response, ::grpc::ClientUnaryReactor* reactor) = 0;
-      #else
-      virtual void Register(::grpc::ClientContext* context, const ::protocol::login::v1::RegisterReq* request, ::protocol::login::v1::RegisterResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) = 0;
-      #endif
-      #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-      virtual void Register(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::RegisterResp* response, ::grpc::ClientUnaryReactor* reactor) = 0;
-      #else
-      virtual void Register(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::RegisterResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) = 0;
-      #endif
-      #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-      virtual void Login(::grpc::ClientContext* context, ::protocol::login::v1::LoginReq* request, ::grpc::ClientReadReactor< ::protocol::login::v1::LoginResp>* reactor) = 0;
-      #else
-      virtual void Login(::grpc::ClientContext* context, ::protocol::login::v1::LoginReq* request, ::grpc::experimental::ClientReadReactor< ::protocol::login::v1::LoginResp>* reactor) = 0;
-      #endif
+      virtual void Login(::grpc::ClientContext* context, const ::protocol::login::v1::LoginReq* request, ::grpc::ClientReadReactor< ::protocol::login::v1::LoginResp>* reactor) = 0;
       virtual void UpdateBasicInfo(::grpc::ClientContext* context, const ::protocol::login::v1::UpdateBasicInfoReq* request, ::protocol::login::v1::UpdateBasicInfoResp* response, std::function<void(::grpc::Status)>) = 0;
-      virtual void UpdateBasicInfo(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::UpdateBasicInfoResp* response, std::function<void(::grpc::Status)>) = 0;
-      #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
       virtual void UpdateBasicInfo(::grpc::ClientContext* context, const ::protocol::login::v1::UpdateBasicInfoReq* request, ::protocol::login::v1::UpdateBasicInfoResp* response, ::grpc::ClientUnaryReactor* reactor) = 0;
-      #else
-      virtual void UpdateBasicInfo(::grpc::ClientContext* context, const ::protocol::login::v1::UpdateBasicInfoReq* request, ::protocol::login::v1::UpdateBasicInfoResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) = 0;
-      #endif
-      #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-      virtual void UpdateBasicInfo(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::UpdateBasicInfoResp* response, ::grpc::ClientUnaryReactor* reactor) = 0;
-      #else
-      virtual void UpdateBasicInfo(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::UpdateBasicInfoResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) = 0;
-      #endif
       virtual void Logout(::grpc::ClientContext* context, const ::protocol::login::v1::LogoutReq* request, ::protocol::login::v1::LogoutResp* response, std::function<void(::grpc::Status)>) = 0;
-      virtual void Logout(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::LogoutResp* response, std::function<void(::grpc::Status)>) = 0;
-      #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
       virtual void Logout(::grpc::ClientContext* context, const ::protocol::login::v1::LogoutReq* request, ::protocol::login::v1::LogoutResp* response, ::grpc::ClientUnaryReactor* reactor) = 0;
-      #else
-      virtual void Logout(::grpc::ClientContext* context, const ::protocol::login::v1::LogoutReq* request, ::protocol::login::v1::LogoutResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) = 0;
-      #endif
-      #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-      virtual void Logout(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::LogoutResp* response, ::grpc::ClientUnaryReactor* reactor) = 0;
-      #else
-      virtual void Logout(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::LogoutResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) = 0;
-      #endif
       virtual void AdminOp(::grpc::ClientContext* context, const ::protocol::login::v1::AdminReq* request, ::protocol::login::v1::AdminResp* response, std::function<void(::grpc::Status)>) = 0;
-      virtual void AdminOp(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::AdminResp* response, std::function<void(::grpc::Status)>) = 0;
-      #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
       virtual void AdminOp(::grpc::ClientContext* context, const ::protocol::login::v1::AdminReq* request, ::protocol::login::v1::AdminResp* response, ::grpc::ClientUnaryReactor* reactor) = 0;
-      #else
-      virtual void AdminOp(::grpc::ClientContext* context, const ::protocol::login::v1::AdminReq* request, ::protocol::login::v1::AdminResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) = 0;
-      #endif
-      #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-      virtual void AdminOp(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::AdminResp* response, ::grpc::ClientUnaryReactor* reactor) = 0;
-      #else
-      virtual void AdminOp(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::AdminResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) = 0;
-      #endif
     };
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-    typedef class experimental_async_interface async_interface;
-    #endif
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-    async_interface* async() { return experimental_async(); }
-    #endif
-    virtual class experimental_async_interface* experimental_async() { return nullptr; }
-  private:
+    typedef class async_interface experimental_async_interface;
+    virtual class async_interface* async() { return nullptr; }
+    class async_interface* experimental_async() { return async(); }
+   private:
     virtual ::grpc::ClientAsyncResponseReaderInterface< ::protocol::login::v1::RegisterResp>* AsyncRegisterRaw(::grpc::ClientContext* context, const ::protocol::login::v1::RegisterReq& request, ::grpc::CompletionQueue* cq) = 0;
     virtual ::grpc::ClientAsyncResponseReaderInterface< ::protocol::login::v1::RegisterResp>* PrepareAsyncRegisterRaw(::grpc::ClientContext* context, const ::protocol::login::v1::RegisterReq& request, ::grpc::CompletionQueue* cq) = 0;
     virtual ::grpc::ClientReaderInterface< ::protocol::login::v1::LoginResp>* LoginRaw(::grpc::ClientContext* context, const ::protocol::login::v1::LoginReq& request) = 0;
@@ -155,7 +107,7 @@ class LoginAPI final {
   };
   class Stub final : public StubInterface {
    public:
-    Stub(const std::shared_ptr< ::grpc::ChannelInterface>& channel);
+    Stub(const std::shared_ptr< ::grpc::ChannelInterface>& channel, const ::grpc::StubOptions& options = ::grpc::StubOptions());
     ::grpc::Status Register(::grpc::ClientContext* context, const ::protocol::login::v1::RegisterReq& request, ::protocol::login::v1::RegisterResp* response) override;
     std::unique_ptr< ::grpc::ClientAsyncResponseReader< ::protocol::login::v1::RegisterResp>> AsyncRegister(::grpc::ClientContext* context, const ::protocol::login::v1::RegisterReq& request, ::grpc::CompletionQueue* cq) {
       return std::unique_ptr< ::grpc::ClientAsyncResponseReader< ::protocol::login::v1::RegisterResp>>(AsyncRegisterRaw(context, request, cq));
@@ -193,73 +145,29 @@ class LoginAPI final {
     std::unique_ptr< ::grpc::ClientAsyncResponseReader< ::protocol::login::v1::AdminResp>> PrepareAsyncAdminOp(::grpc::ClientContext* context, const ::protocol::login::v1::AdminReq& request, ::grpc::CompletionQueue* cq) {
       return std::unique_ptr< ::grpc::ClientAsyncResponseReader< ::protocol::login::v1::AdminResp>>(PrepareAsyncAdminOpRaw(context, request, cq));
     }
-    class experimental_async final :
-      public StubInterface::experimental_async_interface {
+    class async final :
+      public StubInterface::async_interface {
      public:
       void Register(::grpc::ClientContext* context, const ::protocol::login::v1::RegisterReq* request, ::protocol::login::v1::RegisterResp* response, std::function<void(::grpc::Status)>) override;
-      void Register(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::RegisterResp* response, std::function<void(::grpc::Status)>) override;
-      #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
       void Register(::grpc::ClientContext* context, const ::protocol::login::v1::RegisterReq* request, ::protocol::login::v1::RegisterResp* response, ::grpc::ClientUnaryReactor* reactor) override;
-      #else
-      void Register(::grpc::ClientContext* context, const ::protocol::login::v1::RegisterReq* request, ::protocol::login::v1::RegisterResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) override;
-      #endif
-      #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-      void Register(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::RegisterResp* response, ::grpc::ClientUnaryReactor* reactor) override;
-      #else
-      void Register(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::RegisterResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) override;
-      #endif
-      #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-      void Login(::grpc::ClientContext* context, ::protocol::login::v1::LoginReq* request, ::grpc::ClientReadReactor< ::protocol::login::v1::LoginResp>* reactor) override;
-      #else
-      void Login(::grpc::ClientContext* context, ::protocol::login::v1::LoginReq* request, ::grpc::experimental::ClientReadReactor< ::protocol::login::v1::LoginResp>* reactor) override;
-      #endif
+      void Login(::grpc::ClientContext* context, const ::protocol::login::v1::LoginReq* request, ::grpc::ClientReadReactor< ::protocol::login::v1::LoginResp>* reactor) override;
       void UpdateBasicInfo(::grpc::ClientContext* context, const ::protocol::login::v1::UpdateBasicInfoReq* request, ::protocol::login::v1::UpdateBasicInfoResp* response, std::function<void(::grpc::Status)>) override;
-      void UpdateBasicInfo(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::UpdateBasicInfoResp* response, std::function<void(::grpc::Status)>) override;
-      #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
       void UpdateBasicInfo(::grpc::ClientContext* context, const ::protocol::login::v1::UpdateBasicInfoReq* request, ::protocol::login::v1::UpdateBasicInfoResp* response, ::grpc::ClientUnaryReactor* reactor) override;
-      #else
-      void UpdateBasicInfo(::grpc::ClientContext* context, const ::protocol::login::v1::UpdateBasicInfoReq* request, ::protocol::login::v1::UpdateBasicInfoResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) override;
-      #endif
-      #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-      void UpdateBasicInfo(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::UpdateBasicInfoResp* response, ::grpc::ClientUnaryReactor* reactor) override;
-      #else
-      void UpdateBasicInfo(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::UpdateBasicInfoResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) override;
-      #endif
       void Logout(::grpc::ClientContext* context, const ::protocol::login::v1::LogoutReq* request, ::protocol::login::v1::LogoutResp* response, std::function<void(::grpc::Status)>) override;
-      void Logout(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::LogoutResp* response, std::function<void(::grpc::Status)>) override;
-      #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
       void Logout(::grpc::ClientContext* context, const ::protocol::login::v1::LogoutReq* request, ::protocol::login::v1::LogoutResp* response, ::grpc::ClientUnaryReactor* reactor) override;
-      #else
-      void Logout(::grpc::ClientContext* context, const ::protocol::login::v1::LogoutReq* request, ::protocol::login::v1::LogoutResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) override;
-      #endif
-      #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-      void Logout(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::LogoutResp* response, ::grpc::ClientUnaryReactor* reactor) override;
-      #else
-      void Logout(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::LogoutResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) override;
-      #endif
       void AdminOp(::grpc::ClientContext* context, const ::protocol::login::v1::AdminReq* request, ::protocol::login::v1::AdminResp* response, std::function<void(::grpc::Status)>) override;
-      void AdminOp(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::AdminResp* response, std::function<void(::grpc::Status)>) override;
-      #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
       void AdminOp(::grpc::ClientContext* context, const ::protocol::login::v1::AdminReq* request, ::protocol::login::v1::AdminResp* response, ::grpc::ClientUnaryReactor* reactor) override;
-      #else
-      void AdminOp(::grpc::ClientContext* context, const ::protocol::login::v1::AdminReq* request, ::protocol::login::v1::AdminResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) override;
-      #endif
-      #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-      void AdminOp(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::AdminResp* response, ::grpc::ClientUnaryReactor* reactor) override;
-      #else
-      void AdminOp(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::AdminResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) override;
-      #endif
      private:
       friend class Stub;
-      explicit experimental_async(Stub* stub): stub_(stub) { }
+      explicit async(Stub* stub): stub_(stub) { }
       Stub* stub() { return stub_; }
       Stub* stub_;
     };
-    class experimental_async_interface* experimental_async() override { return &async_stub_; }
+    class async* async() override { return &async_stub_; }
 
    private:
     std::shared_ptr< ::grpc::ChannelInterface> channel_;
-    class experimental_async async_stub_{this};
+    class async async_stub_{this};
     ::grpc::ClientAsyncResponseReader< ::protocol::login::v1::RegisterResp>* AsyncRegisterRaw(::grpc::ClientContext* context, const ::protocol::login::v1::RegisterReq& request, ::grpc::CompletionQueue* cq) override;
     ::grpc::ClientAsyncResponseReader< ::protocol::login::v1::RegisterResp>* PrepareAsyncRegisterRaw(::grpc::ClientContext* context, const ::protocol::login::v1::RegisterReq& request, ::grpc::CompletionQueue* cq) override;
     ::grpc::ClientReader< ::protocol::login::v1::LoginResp>* LoginRaw(::grpc::ClientContext* context, const ::protocol::login::v1::LoginReq& request) override;
@@ -391,36 +299,22 @@ class LoginAPI final {
   };
   typedef WithAsyncMethod_Register<WithAsyncMethod_Login<WithAsyncMethod_UpdateBasicInfo<WithAsyncMethod_Logout<WithAsyncMethod_AdminOp<Service > > > > > AsyncService;
   template <class BaseClass>
-  class ExperimentalWithCallbackMethod_Register : public BaseClass {
+  class WithCallbackMethod_Register : public BaseClass {
    private:
     void BaseClassMustBeDerivedFromService(const Service* /*service*/) {}
    public:
-    ExperimentalWithCallbackMethod_Register() {
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-      ::grpc::Service::
-    #else
-      ::grpc::Service::experimental().
-    #endif
-        MarkMethodCallback(0,
-          new ::grpc_impl::internal::CallbackUnaryHandler< ::protocol::login::v1::RegisterReq, ::protocol::login::v1::RegisterResp>(
+    WithCallbackMethod_Register() {
+      ::grpc::Service::MarkMethodCallback(0,
+          new ::grpc::internal::CallbackUnaryHandler< ::protocol::login::v1::RegisterReq, ::protocol::login::v1::RegisterResp>(
             [this](
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-                   ::grpc::CallbackServerContext*
-    #else
-                   ::grpc::experimental::CallbackServerContext*
-    #endif
-                     context, const ::protocol::login::v1::RegisterReq* request, ::protocol::login::v1::RegisterResp* response) { return this->Register(context, request, response); }));}
+                   ::grpc::CallbackServerContext* context, const ::protocol::login::v1::RegisterReq* request, ::protocol::login::v1::RegisterResp* response) { return this->Register(context, request, response); }));}
     void SetMessageAllocatorFor_Register(
-        ::grpc::experimental::MessageAllocator< ::protocol::login::v1::RegisterReq, ::protocol::login::v1::RegisterResp>* allocator) {
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
+        ::grpc::MessageAllocator< ::protocol::login::v1::RegisterReq, ::protocol::login::v1::RegisterResp>* allocator) {
       ::grpc::internal::MethodHandler* const handler = ::grpc::Service::GetHandler(0);
-    #else
-      ::grpc::internal::MethodHandler* const handler = ::grpc::Service::experimental().GetHandler(0);
-    #endif
-      static_cast<::grpc_impl::internal::CallbackUnaryHandler< ::protocol::login::v1::RegisterReq, ::protocol::login::v1::RegisterResp>*>(handler)
+      static_cast<::grpc::internal::CallbackUnaryHandler< ::protocol::login::v1::RegisterReq, ::protocol::login::v1::RegisterResp>*>(handler)
               ->SetMessageAllocator(allocator);
     }
-    ~ExperimentalWithCallbackMethod_Register() override {
+    ~WithCallbackMethod_Register() override {
       BaseClassMustBeDerivedFromService(this);
     }
     // disable synchronous version of this method
@@ -428,37 +322,21 @@ class LoginAPI final {
       abort();
       return ::grpc::Status(::grpc::StatusCode::UNIMPLEMENTED, "");
     }
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
     virtual ::grpc::ServerUnaryReactor* Register(
-      ::grpc::CallbackServerContext* /*context*/, const ::protocol::login::v1::RegisterReq* /*request*/, ::protocol::login::v1::RegisterResp* /*response*/)
-    #else
-    virtual ::grpc::experimental::ServerUnaryReactor* Register(
-      ::grpc::experimental::CallbackServerContext* /*context*/, const ::protocol::login::v1::RegisterReq* /*request*/, ::protocol::login::v1::RegisterResp* /*response*/)
-    #endif
-      { return nullptr; }
+      ::grpc::CallbackServerContext* /*context*/, const ::protocol::login::v1::RegisterReq* /*request*/, ::protocol::login::v1::RegisterResp* /*response*/)  { return nullptr; }
   };
   template <class BaseClass>
-  class ExperimentalWithCallbackMethod_Login : public BaseClass {
+  class WithCallbackMethod_Login : public BaseClass {
    private:
     void BaseClassMustBeDerivedFromService(const Service* /*service*/) {}
    public:
-    ExperimentalWithCallbackMethod_Login() {
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-      ::grpc::Service::
-    #else
-      ::grpc::Service::experimental().
-    #endif
-        MarkMethodCallback(1,
-          new ::grpc_impl::internal::CallbackServerStreamingHandler< ::protocol::login::v1::LoginReq, ::protocol::login::v1::LoginResp>(
+    WithCallbackMethod_Login() {
+      ::grpc::Service::MarkMethodCallback(1,
+          new ::grpc::internal::CallbackServerStreamingHandler< ::protocol::login::v1::LoginReq, ::protocol::login::v1::LoginResp>(
             [this](
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-                   ::grpc::CallbackServerContext*
-    #else
-                   ::grpc::experimental::CallbackServerContext*
-    #endif
-                     context, const ::protocol::login::v1::LoginReq* request) { return this->Login(context, request); }));
+                   ::grpc::CallbackServerContext* context, const ::protocol::login::v1::LoginReq* request) { return this->Login(context, request); }));
     }
-    ~ExperimentalWithCallbackMethod_Login() override {
+    ~WithCallbackMethod_Login() override {
       BaseClassMustBeDerivedFromService(this);
     }
     // disable synchronous version of this method
@@ -466,46 +344,26 @@ class LoginAPI final {
       abort();
       return ::grpc::Status(::grpc::StatusCode::UNIMPLEMENTED, "");
     }
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
     virtual ::grpc::ServerWriteReactor< ::protocol::login::v1::LoginResp>* Login(
-      ::grpc::CallbackServerContext* /*context*/, const ::protocol::login::v1::LoginReq* /*request*/)
-    #else
-    virtual ::grpc::experimental::ServerWriteReactor< ::protocol::login::v1::LoginResp>* Login(
-      ::grpc::experimental::CallbackServerContext* /*context*/, const ::protocol::login::v1::LoginReq* /*request*/)
-    #endif
-      { return nullptr; }
+      ::grpc::CallbackServerContext* /*context*/, const ::protocol::login::v1::LoginReq* /*request*/)  { return nullptr; }
   };
   template <class BaseClass>
-  class ExperimentalWithCallbackMethod_UpdateBasicInfo : public BaseClass {
+  class WithCallbackMethod_UpdateBasicInfo : public BaseClass {
    private:
     void BaseClassMustBeDerivedFromService(const Service* /*service*/) {}
    public:
-    ExperimentalWithCallbackMethod_UpdateBasicInfo() {
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-      ::grpc::Service::
-    #else
-      ::grpc::Service::experimental().
-    #endif
-        MarkMethodCallback(2,
-          new ::grpc_impl::internal::CallbackUnaryHandler< ::protocol::login::v1::UpdateBasicInfoReq, ::protocol::login::v1::UpdateBasicInfoResp>(
+    WithCallbackMethod_UpdateBasicInfo() {
+      ::grpc::Service::MarkMethodCallback(2,
+          new ::grpc::internal::CallbackUnaryHandler< ::protocol::login::v1::UpdateBasicInfoReq, ::protocol::login::v1::UpdateBasicInfoResp>(
             [this](
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-                   ::grpc::CallbackServerContext*
-    #else
-                   ::grpc::experimental::CallbackServerContext*
-    #endif
-                     context, const ::protocol::login::v1::UpdateBasicInfoReq* request, ::protocol::login::v1::UpdateBasicInfoResp* response) { return this->UpdateBasicInfo(context, request, response); }));}
+                   ::grpc::CallbackServerContext* context, const ::protocol::login::v1::UpdateBasicInfoReq* request, ::protocol::login::v1::UpdateBasicInfoResp* response) { return this->UpdateBasicInfo(context, request, response); }));}
     void SetMessageAllocatorFor_UpdateBasicInfo(
-        ::grpc::experimental::MessageAllocator< ::protocol::login::v1::UpdateBasicInfoReq, ::protocol::login::v1::UpdateBasicInfoResp>* allocator) {
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
+        ::grpc::MessageAllocator< ::protocol::login::v1::UpdateBasicInfoReq, ::protocol::login::v1::UpdateBasicInfoResp>* allocator) {
       ::grpc::internal::MethodHandler* const handler = ::grpc::Service::GetHandler(2);
-    #else
-      ::grpc::internal::MethodHandler* const handler = ::grpc::Service::experimental().GetHandler(2);
-    #endif
-      static_cast<::grpc_impl::internal::CallbackUnaryHandler< ::protocol::login::v1::UpdateBasicInfoReq, ::protocol::login::v1::UpdateBasicInfoResp>*>(handler)
+      static_cast<::grpc::internal::CallbackUnaryHandler< ::protocol::login::v1::UpdateBasicInfoReq, ::protocol::login::v1::UpdateBasicInfoResp>*>(handler)
               ->SetMessageAllocator(allocator);
     }
-    ~ExperimentalWithCallbackMethod_UpdateBasicInfo() override {
+    ~WithCallbackMethod_UpdateBasicInfo() override {
       BaseClassMustBeDerivedFromService(this);
     }
     // disable synchronous version of this method
@@ -513,46 +371,26 @@ class LoginAPI final {
       abort();
       return ::grpc::Status(::grpc::StatusCode::UNIMPLEMENTED, "");
     }
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
     virtual ::grpc::ServerUnaryReactor* UpdateBasicInfo(
-      ::grpc::CallbackServerContext* /*context*/, const ::protocol::login::v1::UpdateBasicInfoReq* /*request*/, ::protocol::login::v1::UpdateBasicInfoResp* /*response*/)
-    #else
-    virtual ::grpc::experimental::ServerUnaryReactor* UpdateBasicInfo(
-      ::grpc::experimental::CallbackServerContext* /*context*/, const ::protocol::login::v1::UpdateBasicInfoReq* /*request*/, ::protocol::login::v1::UpdateBasicInfoResp* /*response*/)
-    #endif
-      { return nullptr; }
+      ::grpc::CallbackServerContext* /*context*/, const ::protocol::login::v1::UpdateBasicInfoReq* /*request*/, ::protocol::login::v1::UpdateBasicInfoResp* /*response*/)  { return nullptr; }
   };
   template <class BaseClass>
-  class ExperimentalWithCallbackMethod_Logout : public BaseClass {
+  class WithCallbackMethod_Logout : public BaseClass {
    private:
     void BaseClassMustBeDerivedFromService(const Service* /*service*/) {}
    public:
-    ExperimentalWithCallbackMethod_Logout() {
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-      ::grpc::Service::
-    #else
-      ::grpc::Service::experimental().
-    #endif
-        MarkMethodCallback(3,
-          new ::grpc_impl::internal::CallbackUnaryHandler< ::protocol::login::v1::LogoutReq, ::protocol::login::v1::LogoutResp>(
+    WithCallbackMethod_Logout() {
+      ::grpc::Service::MarkMethodCallback(3,
+          new ::grpc::internal::CallbackUnaryHandler< ::protocol::login::v1::LogoutReq, ::protocol::login::v1::LogoutResp>(
             [this](
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-                   ::grpc::CallbackServerContext*
-    #else
-                   ::grpc::experimental::CallbackServerContext*
-    #endif
-                     context, const ::protocol::login::v1::LogoutReq* request, ::protocol::login::v1::LogoutResp* response) { return this->Logout(context, request, response); }));}
+                   ::grpc::CallbackServerContext* context, const ::protocol::login::v1::LogoutReq* request, ::protocol::login::v1::LogoutResp* response) { return this->Logout(context, request, response); }));}
     void SetMessageAllocatorFor_Logout(
-        ::grpc::experimental::MessageAllocator< ::protocol::login::v1::LogoutReq, ::protocol::login::v1::LogoutResp>* allocator) {
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
+        ::grpc::MessageAllocator< ::protocol::login::v1::LogoutReq, ::protocol::login::v1::LogoutResp>* allocator) {
       ::grpc::internal::MethodHandler* const handler = ::grpc::Service::GetHandler(3);
-    #else
-      ::grpc::internal::MethodHandler* const handler = ::grpc::Service::experimental().GetHandler(3);
-    #endif
-      static_cast<::grpc_impl::internal::CallbackUnaryHandler< ::protocol::login::v1::LogoutReq, ::protocol::login::v1::LogoutResp>*>(handler)
+      static_cast<::grpc::internal::CallbackUnaryHandler< ::protocol::login::v1::LogoutReq, ::protocol::login::v1::LogoutResp>*>(handler)
               ->SetMessageAllocator(allocator);
     }
-    ~ExperimentalWithCallbackMethod_Logout() override {
+    ~WithCallbackMethod_Logout() override {
       BaseClassMustBeDerivedFromService(this);
     }
     // disable synchronous version of this method
@@ -560,46 +398,26 @@ class LoginAPI final {
       abort();
       return ::grpc::Status(::grpc::StatusCode::UNIMPLEMENTED, "");
     }
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
     virtual ::grpc::ServerUnaryReactor* Logout(
-      ::grpc::CallbackServerContext* /*context*/, const ::protocol::login::v1::LogoutReq* /*request*/, ::protocol::login::v1::LogoutResp* /*response*/)
-    #else
-    virtual ::grpc::experimental::ServerUnaryReactor* Logout(
-      ::grpc::experimental::CallbackServerContext* /*context*/, const ::protocol::login::v1::LogoutReq* /*request*/, ::protocol::login::v1::LogoutResp* /*response*/)
-    #endif
-      { return nullptr; }
+      ::grpc::CallbackServerContext* /*context*/, const ::protocol::login::v1::LogoutReq* /*request*/, ::protocol::login::v1::LogoutResp* /*response*/)  { return nullptr; }
   };
   template <class BaseClass>
-  class ExperimentalWithCallbackMethod_AdminOp : public BaseClass {
+  class WithCallbackMethod_AdminOp : public BaseClass {
    private:
     void BaseClassMustBeDerivedFromService(const Service* /*service*/) {}
    public:
-    ExperimentalWithCallbackMethod_AdminOp() {
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-      ::grpc::Service::
-    #else
-      ::grpc::Service::experimental().
-    #endif
-        MarkMethodCallback(4,
-          new ::grpc_impl::internal::CallbackUnaryHandler< ::protocol::login::v1::AdminReq, ::protocol::login::v1::AdminResp>(
+    WithCallbackMethod_AdminOp() {
+      ::grpc::Service::MarkMethodCallback(4,
+          new ::grpc::internal::CallbackUnaryHandler< ::protocol::login::v1::AdminReq, ::protocol::login::v1::AdminResp>(
             [this](
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-                   ::grpc::CallbackServerContext*
-    #else
-                   ::grpc::experimental::CallbackServerContext*
-    #endif
-                     context, const ::protocol::login::v1::AdminReq* request, ::protocol::login::v1::AdminResp* response) { return this->AdminOp(context, request, response); }));}
+                   ::grpc::CallbackServerContext* context, const ::protocol::login::v1::AdminReq* request, ::protocol::login::v1::AdminResp* response) { return this->AdminOp(context, request, response); }));}
     void SetMessageAllocatorFor_AdminOp(
-        ::grpc::experimental::MessageAllocator< ::protocol::login::v1::AdminReq, ::protocol::login::v1::AdminResp>* allocator) {
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
+        ::grpc::MessageAllocator< ::protocol::login::v1::AdminReq, ::protocol::login::v1::AdminResp>* allocator) {
       ::grpc::internal::MethodHandler* const handler = ::grpc::Service::GetHandler(4);
-    #else
-      ::grpc::internal::MethodHandler* const handler = ::grpc::Service::experimental().GetHandler(4);
-    #endif
-      static_cast<::grpc_impl::internal::CallbackUnaryHandler< ::protocol::login::v1::AdminReq, ::protocol::login::v1::AdminResp>*>(handler)
+      static_cast<::grpc::internal::CallbackUnaryHandler< ::protocol::login::v1::AdminReq, ::protocol::login::v1::AdminResp>*>(handler)
               ->SetMessageAllocator(allocator);
     }
-    ~ExperimentalWithCallbackMethod_AdminOp() override {
+    ~WithCallbackMethod_AdminOp() override {
       BaseClassMustBeDerivedFromService(this);
     }
     // disable synchronous version of this method
@@ -607,20 +425,11 @@ class LoginAPI final {
       abort();
       return ::grpc::Status(::grpc::StatusCode::UNIMPLEMENTED, "");
     }
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
     virtual ::grpc::ServerUnaryReactor* AdminOp(
-      ::grpc::CallbackServerContext* /*context*/, const ::protocol::login::v1::AdminReq* /*request*/, ::protocol::login::v1::AdminResp* /*response*/)
-    #else
-    virtual ::grpc::experimental::ServerUnaryReactor* AdminOp(
-      ::grpc::experimental::CallbackServerContext* /*context*/, const ::protocol::login::v1::AdminReq* /*request*/, ::protocol::login::v1::AdminResp* /*response*/)
-    #endif
-      { return nullptr; }
+      ::grpc::CallbackServerContext* /*context*/, const ::protocol::login::v1::AdminReq* /*request*/, ::protocol::login::v1::AdminResp* /*response*/)  { return nullptr; }
   };
-  #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-  typedef ExperimentalWithCallbackMethod_Register<ExperimentalWithCallbackMethod_Login<ExperimentalWithCallbackMethod_UpdateBasicInfo<ExperimentalWithCallbackMethod_Logout<ExperimentalWithCallbackMethod_AdminOp<Service > > > > > CallbackService;
-  #endif
-
-  typedef ExperimentalWithCallbackMethod_Register<ExperimentalWithCallbackMethod_Login<ExperimentalWithCallbackMethod_UpdateBasicInfo<ExperimentalWithCallbackMethod_Logout<ExperimentalWithCallbackMethod_AdminOp<Service > > > > > ExperimentalCallbackService;
+  typedef WithCallbackMethod_Register<WithCallbackMethod_Login<WithCallbackMethod_UpdateBasicInfo<WithCallbackMethod_Logout<WithCallbackMethod_AdminOp<Service > > > > > CallbackService;
+  typedef CallbackService ExperimentalCallbackService;
   template <class BaseClass>
   class WithGenericMethod_Register : public BaseClass {
    private:
@@ -807,27 +616,17 @@ class LoginAPI final {
     }
   };
   template <class BaseClass>
-  class ExperimentalWithRawCallbackMethod_Register : public BaseClass {
+  class WithRawCallbackMethod_Register : public BaseClass {
    private:
     void BaseClassMustBeDerivedFromService(const Service* /*service*/) {}
    public:
-    ExperimentalWithRawCallbackMethod_Register() {
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-      ::grpc::Service::
-    #else
-      ::grpc::Service::experimental().
-    #endif
-        MarkMethodRawCallback(0,
-          new ::grpc_impl::internal::CallbackUnaryHandler< ::grpc::ByteBuffer, ::grpc::ByteBuffer>(
+    WithRawCallbackMethod_Register() {
+      ::grpc::Service::MarkMethodRawCallback(0,
+          new ::grpc::internal::CallbackUnaryHandler< ::grpc::ByteBuffer, ::grpc::ByteBuffer>(
             [this](
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-                   ::grpc::CallbackServerContext*
-    #else
-                   ::grpc::experimental::CallbackServerContext*
-    #endif
-                     context, const ::grpc::ByteBuffer* request, ::grpc::ByteBuffer* response) { return this->Register(context, request, response); }));
+                   ::grpc::CallbackServerContext* context, const ::grpc::ByteBuffer* request, ::grpc::ByteBuffer* response) { return this->Register(context, request, response); }));
     }
-    ~ExperimentalWithRawCallbackMethod_Register() override {
+    ~WithRawCallbackMethod_Register() override {
       BaseClassMustBeDerivedFromService(this);
     }
     // disable synchronous version of this method
@@ -835,37 +634,21 @@ class LoginAPI final {
       abort();
       return ::grpc::Status(::grpc::StatusCode::UNIMPLEMENTED, "");
     }
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
     virtual ::grpc::ServerUnaryReactor* Register(
-      ::grpc::CallbackServerContext* /*context*/, const ::grpc::ByteBuffer* /*request*/, ::grpc::ByteBuffer* /*response*/)
-    #else
-    virtual ::grpc::experimental::ServerUnaryReactor* Register(
-      ::grpc::experimental::CallbackServerContext* /*context*/, const ::grpc::ByteBuffer* /*request*/, ::grpc::ByteBuffer* /*response*/)
-    #endif
-      { return nullptr; }
+      ::grpc::CallbackServerContext* /*context*/, const ::grpc::ByteBuffer* /*request*/, ::grpc::ByteBuffer* /*response*/)  { return nullptr; }
   };
   template <class BaseClass>
-  class ExperimentalWithRawCallbackMethod_Login : public BaseClass {
+  class WithRawCallbackMethod_Login : public BaseClass {
    private:
     void BaseClassMustBeDerivedFromService(const Service* /*service*/) {}
    public:
-    ExperimentalWithRawCallbackMethod_Login() {
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-      ::grpc::Service::
-    #else
-      ::grpc::Service::experimental().
-    #endif
-        MarkMethodRawCallback(1,
-          new ::grpc_impl::internal::CallbackServerStreamingHandler< ::grpc::ByteBuffer, ::grpc::ByteBuffer>(
+    WithRawCallbackMethod_Login() {
+      ::grpc::Service::MarkMethodRawCallback(1,
+          new ::grpc::internal::CallbackServerStreamingHandler< ::grpc::ByteBuffer, ::grpc::ByteBuffer>(
             [this](
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-                   ::grpc::CallbackServerContext*
-    #else
-                   ::grpc::experimental::CallbackServerContext*
-    #endif
-                     context, const::grpc::ByteBuffer* request) { return this->Login(context, request); }));
+                   ::grpc::CallbackServerContext* context, const::grpc::ByteBuffer* request) { return this->Login(context, request); }));
     }
-    ~ExperimentalWithRawCallbackMethod_Login() override {
+    ~WithRawCallbackMethod_Login() override {
       BaseClassMustBeDerivedFromService(this);
     }
     // disable synchronous version of this method
@@ -873,37 +656,21 @@ class LoginAPI final {
       abort();
       return ::grpc::Status(::grpc::StatusCode::UNIMPLEMENTED, "");
     }
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
     virtual ::grpc::ServerWriteReactor< ::grpc::ByteBuffer>* Login(
-      ::grpc::CallbackServerContext* /*context*/, const ::grpc::ByteBuffer* /*request*/)
-    #else
-    virtual ::grpc::experimental::ServerWriteReactor< ::grpc::ByteBuffer>* Login(
-      ::grpc::experimental::CallbackServerContext* /*context*/, const ::grpc::ByteBuffer* /*request*/)
-    #endif
-      { return nullptr; }
+      ::grpc::CallbackServerContext* /*context*/, const ::grpc::ByteBuffer* /*request*/)  { return nullptr; }
   };
   template <class BaseClass>
-  class ExperimentalWithRawCallbackMethod_UpdateBasicInfo : public BaseClass {
+  class WithRawCallbackMethod_UpdateBasicInfo : public BaseClass {
    private:
     void BaseClassMustBeDerivedFromService(const Service* /*service*/) {}
    public:
-    ExperimentalWithRawCallbackMethod_UpdateBasicInfo() {
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-      ::grpc::Service::
-    #else
-      ::grpc::Service::experimental().
-    #endif
-        MarkMethodRawCallback(2,
-          new ::grpc_impl::internal::CallbackUnaryHandler< ::grpc::ByteBuffer, ::grpc::ByteBuffer>(
+    WithRawCallbackMethod_UpdateBasicInfo() {
+      ::grpc::Service::MarkMethodRawCallback(2,
+          new ::grpc::internal::CallbackUnaryHandler< ::grpc::ByteBuffer, ::grpc::ByteBuffer>(
             [this](
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-                   ::grpc::CallbackServerContext*
-    #else
-                   ::grpc::experimental::CallbackServerContext*
-    #endif
-                     context, const ::grpc::ByteBuffer* request, ::grpc::ByteBuffer* response) { return this->UpdateBasicInfo(context, request, response); }));
+                   ::grpc::CallbackServerContext* context, const ::grpc::ByteBuffer* request, ::grpc::ByteBuffer* response) { return this->UpdateBasicInfo(context, request, response); }));
     }
-    ~ExperimentalWithRawCallbackMethod_UpdateBasicInfo() override {
+    ~WithRawCallbackMethod_UpdateBasicInfo() override {
       BaseClassMustBeDerivedFromService(this);
     }
     // disable synchronous version of this method
@@ -911,37 +678,21 @@ class LoginAPI final {
       abort();
       return ::grpc::Status(::grpc::StatusCode::UNIMPLEMENTED, "");
     }
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
     virtual ::grpc::ServerUnaryReactor* UpdateBasicInfo(
-      ::grpc::CallbackServerContext* /*context*/, const ::grpc::ByteBuffer* /*request*/, ::grpc::ByteBuffer* /*response*/)
-    #else
-    virtual ::grpc::experimental::ServerUnaryReactor* UpdateBasicInfo(
-      ::grpc::experimental::CallbackServerContext* /*context*/, const ::grpc::ByteBuffer* /*request*/, ::grpc::ByteBuffer* /*response*/)
-    #endif
-      { return nullptr; }
+      ::grpc::CallbackServerContext* /*context*/, const ::grpc::ByteBuffer* /*request*/, ::grpc::ByteBuffer* /*response*/)  { return nullptr; }
   };
   template <class BaseClass>
-  class ExperimentalWithRawCallbackMethod_Logout : public BaseClass {
+  class WithRawCallbackMethod_Logout : public BaseClass {
    private:
     void BaseClassMustBeDerivedFromService(const Service* /*service*/) {}
    public:
-    ExperimentalWithRawCallbackMethod_Logout() {
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-      ::grpc::Service::
-    #else
-      ::grpc::Service::experimental().
-    #endif
-        MarkMethodRawCallback(3,
-          new ::grpc_impl::internal::CallbackUnaryHandler< ::grpc::ByteBuffer, ::grpc::ByteBuffer>(
+    WithRawCallbackMethod_Logout() {
+      ::grpc::Service::MarkMethodRawCallback(3,
+          new ::grpc::internal::CallbackUnaryHandler< ::grpc::ByteBuffer, ::grpc::ByteBuffer>(
             [this](
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-                   ::grpc::CallbackServerContext*
-    #else
-                   ::grpc::experimental::CallbackServerContext*
-    #endif
-                     context, const ::grpc::ByteBuffer* request, ::grpc::ByteBuffer* response) { return this->Logout(context, request, response); }));
+                   ::grpc::CallbackServerContext* context, const ::grpc::ByteBuffer* request, ::grpc::ByteBuffer* response) { return this->Logout(context, request, response); }));
     }
-    ~ExperimentalWithRawCallbackMethod_Logout() override {
+    ~WithRawCallbackMethod_Logout() override {
       BaseClassMustBeDerivedFromService(this);
     }
     // disable synchronous version of this method
@@ -949,37 +700,21 @@ class LoginAPI final {
       abort();
       return ::grpc::Status(::grpc::StatusCode::UNIMPLEMENTED, "");
     }
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
     virtual ::grpc::ServerUnaryReactor* Logout(
-      ::grpc::CallbackServerContext* /*context*/, const ::grpc::ByteBuffer* /*request*/, ::grpc::ByteBuffer* /*response*/)
-    #else
-    virtual ::grpc::experimental::ServerUnaryReactor* Logout(
-      ::grpc::experimental::CallbackServerContext* /*context*/, const ::grpc::ByteBuffer* /*request*/, ::grpc::ByteBuffer* /*response*/)
-    #endif
-      { return nullptr; }
+      ::grpc::CallbackServerContext* /*context*/, const ::grpc::ByteBuffer* /*request*/, ::grpc::ByteBuffer* /*response*/)  { return nullptr; }
   };
   template <class BaseClass>
-  class ExperimentalWithRawCallbackMethod_AdminOp : public BaseClass {
+  class WithRawCallbackMethod_AdminOp : public BaseClass {
    private:
     void BaseClassMustBeDerivedFromService(const Service* /*service*/) {}
    public:
-    ExperimentalWithRawCallbackMethod_AdminOp() {
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-      ::grpc::Service::
-    #else
-      ::grpc::Service::experimental().
-    #endif
-        MarkMethodRawCallback(4,
-          new ::grpc_impl::internal::CallbackUnaryHandler< ::grpc::ByteBuffer, ::grpc::ByteBuffer>(
+    WithRawCallbackMethod_AdminOp() {
+      ::grpc::Service::MarkMethodRawCallback(4,
+          new ::grpc::internal::CallbackUnaryHandler< ::grpc::ByteBuffer, ::grpc::ByteBuffer>(
             [this](
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
-                   ::grpc::CallbackServerContext*
-    #else
-                   ::grpc::experimental::CallbackServerContext*
-    #endif
-                     context, const ::grpc::ByteBuffer* request, ::grpc::ByteBuffer* response) { return this->AdminOp(context, request, response); }));
+                   ::grpc::CallbackServerContext* context, const ::grpc::ByteBuffer* request, ::grpc::ByteBuffer* response) { return this->AdminOp(context, request, response); }));
     }
-    ~ExperimentalWithRawCallbackMethod_AdminOp() override {
+    ~WithRawCallbackMethod_AdminOp() override {
       BaseClassMustBeDerivedFromService(this);
     }
     // disable synchronous version of this method
@@ -987,14 +722,8 @@ class LoginAPI final {
       abort();
       return ::grpc::Status(::grpc::StatusCode::UNIMPLEMENTED, "");
     }
-    #ifdef GRPC_CALLBACK_API_NONEXPERIMENTAL
     virtual ::grpc::ServerUnaryReactor* AdminOp(
-      ::grpc::CallbackServerContext* /*context*/, const ::grpc::ByteBuffer* /*request*/, ::grpc::ByteBuffer* /*response*/)
-    #else
-    virtual ::grpc::experimental::ServerUnaryReactor* AdminOp(
-      ::grpc::experimental::CallbackServerContext* /*context*/, const ::grpc::ByteBuffer* /*request*/, ::grpc::ByteBuffer* /*response*/)
-    #endif
-      { return nullptr; }
+      ::grpc::CallbackServerContext* /*context*/, const ::grpc::ByteBuffer* /*request*/, ::grpc::ByteBuffer* /*response*/)  { return nullptr; }
   };
   template <class BaseClass>
   class WithStreamedUnaryMethod_Register : public BaseClass {
@@ -1003,7 +732,14 @@ class LoginAPI final {
    public:
     WithStreamedUnaryMethod_Register() {
       ::grpc::Service::MarkMethodStreamed(0,
-        new ::grpc::internal::StreamedUnaryHandler< ::protocol::login::v1::RegisterReq, ::protocol::login::v1::RegisterResp>(std::bind(&WithStreamedUnaryMethod_Register<BaseClass>::StreamedRegister, this, std::placeholders::_1, std::placeholders::_2)));
+        new ::grpc::internal::StreamedUnaryHandler<
+          ::protocol::login::v1::RegisterReq, ::protocol::login::v1::RegisterResp>(
+            [this](::grpc::ServerContext* context,
+                   ::grpc::ServerUnaryStreamer<
+                     ::protocol::login::v1::RegisterReq, ::protocol::login::v1::RegisterResp>* streamer) {
+                       return this->StreamedRegister(context,
+                         streamer);
+                  }));
     }
     ~WithStreamedUnaryMethod_Register() override {
       BaseClassMustBeDerivedFromService(this);
@@ -1023,7 +759,14 @@ class LoginAPI final {
    public:
     WithStreamedUnaryMethod_UpdateBasicInfo() {
       ::grpc::Service::MarkMethodStreamed(2,
-        new ::grpc::internal::StreamedUnaryHandler< ::protocol::login::v1::UpdateBasicInfoReq, ::protocol::login::v1::UpdateBasicInfoResp>(std::bind(&WithStreamedUnaryMethod_UpdateBasicInfo<BaseClass>::StreamedUpdateBasicInfo, this, std::placeholders::_1, std::placeholders::_2)));
+        new ::grpc::internal::StreamedUnaryHandler<
+          ::protocol::login::v1::UpdateBasicInfoReq, ::protocol::login::v1::UpdateBasicInfoResp>(
+            [this](::grpc::ServerContext* context,
+                   ::grpc::ServerUnaryStreamer<
+                     ::protocol::login::v1::UpdateBasicInfoReq, ::protocol::login::v1::UpdateBasicInfoResp>* streamer) {
+                       return this->StreamedUpdateBasicInfo(context,
+                         streamer);
+                  }));
     }
     ~WithStreamedUnaryMethod_UpdateBasicInfo() override {
       BaseClassMustBeDerivedFromService(this);
@@ -1043,7 +786,14 @@ class LoginAPI final {
    public:
     WithStreamedUnaryMethod_Logout() {
       ::grpc::Service::MarkMethodStreamed(3,
-        new ::grpc::internal::StreamedUnaryHandler< ::protocol::login::v1::LogoutReq, ::protocol::login::v1::LogoutResp>(std::bind(&WithStreamedUnaryMethod_Logout<BaseClass>::StreamedLogout, this, std::placeholders::_1, std::placeholders::_2)));
+        new ::grpc::internal::StreamedUnaryHandler<
+          ::protocol::login::v1::LogoutReq, ::protocol::login::v1::LogoutResp>(
+            [this](::grpc::ServerContext* context,
+                   ::grpc::ServerUnaryStreamer<
+                     ::protocol::login::v1::LogoutReq, ::protocol::login::v1::LogoutResp>* streamer) {
+                       return this->StreamedLogout(context,
+                         streamer);
+                  }));
     }
     ~WithStreamedUnaryMethod_Logout() override {
       BaseClassMustBeDerivedFromService(this);
@@ -1063,7 +813,14 @@ class LoginAPI final {
    public:
     WithStreamedUnaryMethod_AdminOp() {
       ::grpc::Service::MarkMethodStreamed(4,
-        new ::grpc::internal::StreamedUnaryHandler< ::protocol::login::v1::AdminReq, ::protocol::login::v1::AdminResp>(std::bind(&WithStreamedUnaryMethod_AdminOp<BaseClass>::StreamedAdminOp, this, std::placeholders::_1, std::placeholders::_2)));
+        new ::grpc::internal::StreamedUnaryHandler<
+          ::protocol::login::v1::AdminReq, ::protocol::login::v1::AdminResp>(
+            [this](::grpc::ServerContext* context,
+                   ::grpc::ServerUnaryStreamer<
+                     ::protocol::login::v1::AdminReq, ::protocol::login::v1::AdminResp>* streamer) {
+                       return this->StreamedAdminOp(context,
+                         streamer);
+                  }));
     }
     ~WithStreamedUnaryMethod_AdminOp() override {
       BaseClassMustBeDerivedFromService(this);
@@ -1084,7 +841,14 @@ class LoginAPI final {
    public:
     WithSplitStreamingMethod_Login() {
       ::grpc::Service::MarkMethodStreamed(1,
-        new ::grpc::internal::SplitServerStreamingHandler< ::protocol::login::v1::LoginReq, ::protocol::login::v1::LoginResp>(std::bind(&WithSplitStreamingMethod_Login<BaseClass>::StreamedLogin, this, std::placeholders::_1, std::placeholders::_2)));
+        new ::grpc::internal::SplitServerStreamingHandler<
+          ::protocol::login::v1::LoginReq, ::protocol::login::v1::LoginResp>(
+            [this](::grpc::ServerContext* context,
+                   ::grpc::ServerSplitStreamer<
+                     ::protocol::login::v1::LoginReq, ::protocol::login::v1::LoginResp>* streamer) {
+                       return this->StreamedLogin(context,
+                         streamer);
+                  }));
     }
     ~WithSplitStreamingMethod_Login() override {
       BaseClassMustBeDerivedFromService(this);
@@ -1106,4 +870,5 @@ class LoginAPI final {
 }  // namespace protocol
 
 
+#include <grpcpp/ports_undef.inc>
 #endif  // GRPC_login_2eproto__INCLUDED

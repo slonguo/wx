@@ -6,19 +6,20 @@
 #include "login.grpc.pb.h"
 
 #include <functional>
-#include <grpcpp/impl/codegen/async_stream.h>
-#include <grpcpp/impl/codegen/async_unary_call.h>
-#include <grpcpp/impl/codegen/channel_interface.h>
-#include <grpcpp/impl/codegen/client_unary_call.h>
-#include <grpcpp/impl/codegen/client_callback.h>
-#include <grpcpp/impl/codegen/message_allocator.h>
-#include <grpcpp/impl/codegen/method_handler.h>
-#include <grpcpp/impl/codegen/rpc_service_method.h>
-#include <grpcpp/impl/codegen/server_callback.h>
-#include <grpcpp/impl/codegen/server_callback_handlers.h>
-#include <grpcpp/impl/codegen/server_context.h>
-#include <grpcpp/impl/codegen/service_type.h>
-#include <grpcpp/impl/codegen/sync_stream.h>
+#include <grpcpp/support/async_stream.h>
+#include <grpcpp/support/async_unary_call.h>
+#include <grpcpp/impl/channel_interface.h>
+#include <grpcpp/impl/client_unary_call.h>
+#include <grpcpp/support/client_callback.h>
+#include <grpcpp/support/message_allocator.h>
+#include <grpcpp/support/method_handler.h>
+#include <grpcpp/impl/rpc_service_method.h>
+#include <grpcpp/support/server_callback.h>
+#include <grpcpp/impl/server_callback_handlers.h>
+#include <grpcpp/server_context.h>
+#include <grpcpp/impl/service_type.h>
+#include <grpcpp/support/sync_stream.h>
+#include <grpcpp/ports_def.inc>
 namespace protocol {
 namespace login {
 namespace v1 {
@@ -33,172 +34,177 @@ static const char* LoginAPI_method_names[] = {
 
 std::unique_ptr< LoginAPI::Stub> LoginAPI::NewStub(const std::shared_ptr< ::grpc::ChannelInterface>& channel, const ::grpc::StubOptions& options) {
   (void)options;
-  std::unique_ptr< LoginAPI::Stub> stub(new LoginAPI::Stub(channel));
+  std::unique_ptr< LoginAPI::Stub> stub(new LoginAPI::Stub(channel, options));
   return stub;
 }
 
-LoginAPI::Stub::Stub(const std::shared_ptr< ::grpc::ChannelInterface>& channel)
-  : channel_(channel), rpcmethod_Register_(LoginAPI_method_names[0], ::grpc::internal::RpcMethod::NORMAL_RPC, channel)
-  , rpcmethod_Login_(LoginAPI_method_names[1], ::grpc::internal::RpcMethod::SERVER_STREAMING, channel)
-  , rpcmethod_UpdateBasicInfo_(LoginAPI_method_names[2], ::grpc::internal::RpcMethod::NORMAL_RPC, channel)
-  , rpcmethod_Logout_(LoginAPI_method_names[3], ::grpc::internal::RpcMethod::NORMAL_RPC, channel)
-  , rpcmethod_AdminOp_(LoginAPI_method_names[4], ::grpc::internal::RpcMethod::NORMAL_RPC, channel)
+LoginAPI::Stub::Stub(const std::shared_ptr< ::grpc::ChannelInterface>& channel, const ::grpc::StubOptions& options)
+  : channel_(channel), rpcmethod_Register_(LoginAPI_method_names[0], options.suffix_for_stats(),::grpc::internal::RpcMethod::NORMAL_RPC, channel)
+  , rpcmethod_Login_(LoginAPI_method_names[1], options.suffix_for_stats(),::grpc::internal::RpcMethod::SERVER_STREAMING, channel)
+  , rpcmethod_UpdateBasicInfo_(LoginAPI_method_names[2], options.suffix_for_stats(),::grpc::internal::RpcMethod::NORMAL_RPC, channel)
+  , rpcmethod_Logout_(LoginAPI_method_names[3], options.suffix_for_stats(),::grpc::internal::RpcMethod::NORMAL_RPC, channel)
+  , rpcmethod_AdminOp_(LoginAPI_method_names[4], options.suffix_for_stats(),::grpc::internal::RpcMethod::NORMAL_RPC, channel)
   {}
 
 ::grpc::Status LoginAPI::Stub::Register(::grpc::ClientContext* context, const ::protocol::login::v1::RegisterReq& request, ::protocol::login::v1::RegisterResp* response) {
-  return ::grpc::internal::BlockingUnaryCall(channel_.get(), rpcmethod_Register_, context, request, response);
+  return ::grpc::internal::BlockingUnaryCall< ::protocol::login::v1::RegisterReq, ::protocol::login::v1::RegisterResp, ::grpc::protobuf::MessageLite, ::grpc::protobuf::MessageLite>(channel_.get(), rpcmethod_Register_, context, request, response);
 }
 
-void LoginAPI::Stub::experimental_async::Register(::grpc::ClientContext* context, const ::protocol::login::v1::RegisterReq* request, ::protocol::login::v1::RegisterResp* response, std::function<void(::grpc::Status)> f) {
-  ::grpc_impl::internal::CallbackUnaryCall(stub_->channel_.get(), stub_->rpcmethod_Register_, context, request, response, std::move(f));
+void LoginAPI::Stub::async::Register(::grpc::ClientContext* context, const ::protocol::login::v1::RegisterReq* request, ::protocol::login::v1::RegisterResp* response, std::function<void(::grpc::Status)> f) {
+  ::grpc::internal::CallbackUnaryCall< ::protocol::login::v1::RegisterReq, ::protocol::login::v1::RegisterResp, ::grpc::protobuf::MessageLite, ::grpc::protobuf::MessageLite>(stub_->channel_.get(), stub_->rpcmethod_Register_, context, request, response, std::move(f));
 }
 
-void LoginAPI::Stub::experimental_async::Register(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::RegisterResp* response, std::function<void(::grpc::Status)> f) {
-  ::grpc_impl::internal::CallbackUnaryCall(stub_->channel_.get(), stub_->rpcmethod_Register_, context, request, response, std::move(f));
-}
-
-void LoginAPI::Stub::experimental_async::Register(::grpc::ClientContext* context, const ::protocol::login::v1::RegisterReq* request, ::protocol::login::v1::RegisterResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) {
-  ::grpc_impl::internal::ClientCallbackUnaryFactory::Create(stub_->channel_.get(), stub_->rpcmethod_Register_, context, request, response, reactor);
-}
-
-void LoginAPI::Stub::experimental_async::Register(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::RegisterResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) {
-  ::grpc_impl::internal::ClientCallbackUnaryFactory::Create(stub_->channel_.get(), stub_->rpcmethod_Register_, context, request, response, reactor);
-}
-
-::grpc::ClientAsyncResponseReader< ::protocol::login::v1::RegisterResp>* LoginAPI::Stub::AsyncRegisterRaw(::grpc::ClientContext* context, const ::protocol::login::v1::RegisterReq& request, ::grpc::CompletionQueue* cq) {
-  return ::grpc_impl::internal::ClientAsyncResponseReaderFactory< ::protocol::login::v1::RegisterResp>::Create(channel_.get(), cq, rpcmethod_Register_, context, request, true);
+void LoginAPI::Stub::async::Register(::grpc::ClientContext* context, const ::protocol::login::v1::RegisterReq* request, ::protocol::login::v1::RegisterResp* response, ::grpc::ClientUnaryReactor* reactor) {
+  ::grpc::internal::ClientCallbackUnaryFactory::Create< ::grpc::protobuf::MessageLite, ::grpc::protobuf::MessageLite>(stub_->channel_.get(), stub_->rpcmethod_Register_, context, request, response, reactor);
 }
 
 ::grpc::ClientAsyncResponseReader< ::protocol::login::v1::RegisterResp>* LoginAPI::Stub::PrepareAsyncRegisterRaw(::grpc::ClientContext* context, const ::protocol::login::v1::RegisterReq& request, ::grpc::CompletionQueue* cq) {
-  return ::grpc_impl::internal::ClientAsyncResponseReaderFactory< ::protocol::login::v1::RegisterResp>::Create(channel_.get(), cq, rpcmethod_Register_, context, request, false);
+  return ::grpc::internal::ClientAsyncResponseReaderHelper::Create< ::protocol::login::v1::RegisterResp, ::protocol::login::v1::RegisterReq, ::grpc::protobuf::MessageLite, ::grpc::protobuf::MessageLite>(channel_.get(), cq, rpcmethod_Register_, context, request);
+}
+
+::grpc::ClientAsyncResponseReader< ::protocol::login::v1::RegisterResp>* LoginAPI::Stub::AsyncRegisterRaw(::grpc::ClientContext* context, const ::protocol::login::v1::RegisterReq& request, ::grpc::CompletionQueue* cq) {
+  auto* result =
+    this->PrepareAsyncRegisterRaw(context, request, cq);
+  result->StartCall();
+  return result;
 }
 
 ::grpc::ClientReader< ::protocol::login::v1::LoginResp>* LoginAPI::Stub::LoginRaw(::grpc::ClientContext* context, const ::protocol::login::v1::LoginReq& request) {
-  return ::grpc_impl::internal::ClientReaderFactory< ::protocol::login::v1::LoginResp>::Create(channel_.get(), rpcmethod_Login_, context, request);
+  return ::grpc::internal::ClientReaderFactory< ::protocol::login::v1::LoginResp>::Create(channel_.get(), rpcmethod_Login_, context, request);
 }
 
-void LoginAPI::Stub::experimental_async::Login(::grpc::ClientContext* context, ::protocol::login::v1::LoginReq* request, ::grpc::experimental::ClientReadReactor< ::protocol::login::v1::LoginResp>* reactor) {
-  ::grpc_impl::internal::ClientCallbackReaderFactory< ::protocol::login::v1::LoginResp>::Create(stub_->channel_.get(), stub_->rpcmethod_Login_, context, request, reactor);
+void LoginAPI::Stub::async::Login(::grpc::ClientContext* context, const ::protocol::login::v1::LoginReq* request, ::grpc::ClientReadReactor< ::protocol::login::v1::LoginResp>* reactor) {
+  ::grpc::internal::ClientCallbackReaderFactory< ::protocol::login::v1::LoginResp>::Create(stub_->channel_.get(), stub_->rpcmethod_Login_, context, request, reactor);
 }
 
 ::grpc::ClientAsyncReader< ::protocol::login::v1::LoginResp>* LoginAPI::Stub::AsyncLoginRaw(::grpc::ClientContext* context, const ::protocol::login::v1::LoginReq& request, ::grpc::CompletionQueue* cq, void* tag) {
-  return ::grpc_impl::internal::ClientAsyncReaderFactory< ::protocol::login::v1::LoginResp>::Create(channel_.get(), cq, rpcmethod_Login_, context, request, true, tag);
+  return ::grpc::internal::ClientAsyncReaderFactory< ::protocol::login::v1::LoginResp>::Create(channel_.get(), cq, rpcmethod_Login_, context, request, true, tag);
 }
 
 ::grpc::ClientAsyncReader< ::protocol::login::v1::LoginResp>* LoginAPI::Stub::PrepareAsyncLoginRaw(::grpc::ClientContext* context, const ::protocol::login::v1::LoginReq& request, ::grpc::CompletionQueue* cq) {
-  return ::grpc_impl::internal::ClientAsyncReaderFactory< ::protocol::login::v1::LoginResp>::Create(channel_.get(), cq, rpcmethod_Login_, context, request, false, nullptr);
+  return ::grpc::internal::ClientAsyncReaderFactory< ::protocol::login::v1::LoginResp>::Create(channel_.get(), cq, rpcmethod_Login_, context, request, false, nullptr);
 }
 
 ::grpc::Status LoginAPI::Stub::UpdateBasicInfo(::grpc::ClientContext* context, const ::protocol::login::v1::UpdateBasicInfoReq& request, ::protocol::login::v1::UpdateBasicInfoResp* response) {
-  return ::grpc::internal::BlockingUnaryCall(channel_.get(), rpcmethod_UpdateBasicInfo_, context, request, response);
+  return ::grpc::internal::BlockingUnaryCall< ::protocol::login::v1::UpdateBasicInfoReq, ::protocol::login::v1::UpdateBasicInfoResp, ::grpc::protobuf::MessageLite, ::grpc::protobuf::MessageLite>(channel_.get(), rpcmethod_UpdateBasicInfo_, context, request, response);
 }
 
-void LoginAPI::Stub::experimental_async::UpdateBasicInfo(::grpc::ClientContext* context, const ::protocol::login::v1::UpdateBasicInfoReq* request, ::protocol::login::v1::UpdateBasicInfoResp* response, std::function<void(::grpc::Status)> f) {
-  ::grpc_impl::internal::CallbackUnaryCall(stub_->channel_.get(), stub_->rpcmethod_UpdateBasicInfo_, context, request, response, std::move(f));
+void LoginAPI::Stub::async::UpdateBasicInfo(::grpc::ClientContext* context, const ::protocol::login::v1::UpdateBasicInfoReq* request, ::protocol::login::v1::UpdateBasicInfoResp* response, std::function<void(::grpc::Status)> f) {
+  ::grpc::internal::CallbackUnaryCall< ::protocol::login::v1::UpdateBasicInfoReq, ::protocol::login::v1::UpdateBasicInfoResp, ::grpc::protobuf::MessageLite, ::grpc::protobuf::MessageLite>(stub_->channel_.get(), stub_->rpcmethod_UpdateBasicInfo_, context, request, response, std::move(f));
 }
 
-void LoginAPI::Stub::experimental_async::UpdateBasicInfo(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::UpdateBasicInfoResp* response, std::function<void(::grpc::Status)> f) {
-  ::grpc_impl::internal::CallbackUnaryCall(stub_->channel_.get(), stub_->rpcmethod_UpdateBasicInfo_, context, request, response, std::move(f));
-}
-
-void LoginAPI::Stub::experimental_async::UpdateBasicInfo(::grpc::ClientContext* context, const ::protocol::login::v1::UpdateBasicInfoReq* request, ::protocol::login::v1::UpdateBasicInfoResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) {
-  ::grpc_impl::internal::ClientCallbackUnaryFactory::Create(stub_->channel_.get(), stub_->rpcmethod_UpdateBasicInfo_, context, request, response, reactor);
-}
-
-void LoginAPI::Stub::experimental_async::UpdateBasicInfo(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::UpdateBasicInfoResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) {
-  ::grpc_impl::internal::ClientCallbackUnaryFactory::Create(stub_->channel_.get(), stub_->rpcmethod_UpdateBasicInfo_, context, request, response, reactor);
-}
-
-::grpc::ClientAsyncResponseReader< ::protocol::login::v1::UpdateBasicInfoResp>* LoginAPI::Stub::AsyncUpdateBasicInfoRaw(::grpc::ClientContext* context, const ::protocol::login::v1::UpdateBasicInfoReq& request, ::grpc::CompletionQueue* cq) {
-  return ::grpc_impl::internal::ClientAsyncResponseReaderFactory< ::protocol::login::v1::UpdateBasicInfoResp>::Create(channel_.get(), cq, rpcmethod_UpdateBasicInfo_, context, request, true);
+void LoginAPI::Stub::async::UpdateBasicInfo(::grpc::ClientContext* context, const ::protocol::login::v1::UpdateBasicInfoReq* request, ::protocol::login::v1::UpdateBasicInfoResp* response, ::grpc::ClientUnaryReactor* reactor) {
+  ::grpc::internal::ClientCallbackUnaryFactory::Create< ::grpc::protobuf::MessageLite, ::grpc::protobuf::MessageLite>(stub_->channel_.get(), stub_->rpcmethod_UpdateBasicInfo_, context, request, response, reactor);
 }
 
 ::grpc::ClientAsyncResponseReader< ::protocol::login::v1::UpdateBasicInfoResp>* LoginAPI::Stub::PrepareAsyncUpdateBasicInfoRaw(::grpc::ClientContext* context, const ::protocol::login::v1::UpdateBasicInfoReq& request, ::grpc::CompletionQueue* cq) {
-  return ::grpc_impl::internal::ClientAsyncResponseReaderFactory< ::protocol::login::v1::UpdateBasicInfoResp>::Create(channel_.get(), cq, rpcmethod_UpdateBasicInfo_, context, request, false);
+  return ::grpc::internal::ClientAsyncResponseReaderHelper::Create< ::protocol::login::v1::UpdateBasicInfoResp, ::protocol::login::v1::UpdateBasicInfoReq, ::grpc::protobuf::MessageLite, ::grpc::protobuf::MessageLite>(channel_.get(), cq, rpcmethod_UpdateBasicInfo_, context, request);
+}
+
+::grpc::ClientAsyncResponseReader< ::protocol::login::v1::UpdateBasicInfoResp>* LoginAPI::Stub::AsyncUpdateBasicInfoRaw(::grpc::ClientContext* context, const ::protocol::login::v1::UpdateBasicInfoReq& request, ::grpc::CompletionQueue* cq) {
+  auto* result =
+    this->PrepareAsyncUpdateBasicInfoRaw(context, request, cq);
+  result->StartCall();
+  return result;
 }
 
 ::grpc::Status LoginAPI::Stub::Logout(::grpc::ClientContext* context, const ::protocol::login::v1::LogoutReq& request, ::protocol::login::v1::LogoutResp* response) {
-  return ::grpc::internal::BlockingUnaryCall(channel_.get(), rpcmethod_Logout_, context, request, response);
+  return ::grpc::internal::BlockingUnaryCall< ::protocol::login::v1::LogoutReq, ::protocol::login::v1::LogoutResp, ::grpc::protobuf::MessageLite, ::grpc::protobuf::MessageLite>(channel_.get(), rpcmethod_Logout_, context, request, response);
 }
 
-void LoginAPI::Stub::experimental_async::Logout(::grpc::ClientContext* context, const ::protocol::login::v1::LogoutReq* request, ::protocol::login::v1::LogoutResp* response, std::function<void(::grpc::Status)> f) {
-  ::grpc_impl::internal::CallbackUnaryCall(stub_->channel_.get(), stub_->rpcmethod_Logout_, context, request, response, std::move(f));
+void LoginAPI::Stub::async::Logout(::grpc::ClientContext* context, const ::protocol::login::v1::LogoutReq* request, ::protocol::login::v1::LogoutResp* response, std::function<void(::grpc::Status)> f) {
+  ::grpc::internal::CallbackUnaryCall< ::protocol::login::v1::LogoutReq, ::protocol::login::v1::LogoutResp, ::grpc::protobuf::MessageLite, ::grpc::protobuf::MessageLite>(stub_->channel_.get(), stub_->rpcmethod_Logout_, context, request, response, std::move(f));
 }
 
-void LoginAPI::Stub::experimental_async::Logout(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::LogoutResp* response, std::function<void(::grpc::Status)> f) {
-  ::grpc_impl::internal::CallbackUnaryCall(stub_->channel_.get(), stub_->rpcmethod_Logout_, context, request, response, std::move(f));
-}
-
-void LoginAPI::Stub::experimental_async::Logout(::grpc::ClientContext* context, const ::protocol::login::v1::LogoutReq* request, ::protocol::login::v1::LogoutResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) {
-  ::grpc_impl::internal::ClientCallbackUnaryFactory::Create(stub_->channel_.get(), stub_->rpcmethod_Logout_, context, request, response, reactor);
-}
-
-void LoginAPI::Stub::experimental_async::Logout(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::LogoutResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) {
-  ::grpc_impl::internal::ClientCallbackUnaryFactory::Create(stub_->channel_.get(), stub_->rpcmethod_Logout_, context, request, response, reactor);
-}
-
-::grpc::ClientAsyncResponseReader< ::protocol::login::v1::LogoutResp>* LoginAPI::Stub::AsyncLogoutRaw(::grpc::ClientContext* context, const ::protocol::login::v1::LogoutReq& request, ::grpc::CompletionQueue* cq) {
-  return ::grpc_impl::internal::ClientAsyncResponseReaderFactory< ::protocol::login::v1::LogoutResp>::Create(channel_.get(), cq, rpcmethod_Logout_, context, request, true);
+void LoginAPI::Stub::async::Logout(::grpc::ClientContext* context, const ::protocol::login::v1::LogoutReq* request, ::protocol::login::v1::LogoutResp* response, ::grpc::ClientUnaryReactor* reactor) {
+  ::grpc::internal::ClientCallbackUnaryFactory::Create< ::grpc::protobuf::MessageLite, ::grpc::protobuf::MessageLite>(stub_->channel_.get(), stub_->rpcmethod_Logout_, context, request, response, reactor);
 }
 
 ::grpc::ClientAsyncResponseReader< ::protocol::login::v1::LogoutResp>* LoginAPI::Stub::PrepareAsyncLogoutRaw(::grpc::ClientContext* context, const ::protocol::login::v1::LogoutReq& request, ::grpc::CompletionQueue* cq) {
-  return ::grpc_impl::internal::ClientAsyncResponseReaderFactory< ::protocol::login::v1::LogoutResp>::Create(channel_.get(), cq, rpcmethod_Logout_, context, request, false);
+  return ::grpc::internal::ClientAsyncResponseReaderHelper::Create< ::protocol::login::v1::LogoutResp, ::protocol::login::v1::LogoutReq, ::grpc::protobuf::MessageLite, ::grpc::protobuf::MessageLite>(channel_.get(), cq, rpcmethod_Logout_, context, request);
+}
+
+::grpc::ClientAsyncResponseReader< ::protocol::login::v1::LogoutResp>* LoginAPI::Stub::AsyncLogoutRaw(::grpc::ClientContext* context, const ::protocol::login::v1::LogoutReq& request, ::grpc::CompletionQueue* cq) {
+  auto* result =
+    this->PrepareAsyncLogoutRaw(context, request, cq);
+  result->StartCall();
+  return result;
 }
 
 ::grpc::Status LoginAPI::Stub::AdminOp(::grpc::ClientContext* context, const ::protocol::login::v1::AdminReq& request, ::protocol::login::v1::AdminResp* response) {
-  return ::grpc::internal::BlockingUnaryCall(channel_.get(), rpcmethod_AdminOp_, context, request, response);
+  return ::grpc::internal::BlockingUnaryCall< ::protocol::login::v1::AdminReq, ::protocol::login::v1::AdminResp, ::grpc::protobuf::MessageLite, ::grpc::protobuf::MessageLite>(channel_.get(), rpcmethod_AdminOp_, context, request, response);
 }
 
-void LoginAPI::Stub::experimental_async::AdminOp(::grpc::ClientContext* context, const ::protocol::login::v1::AdminReq* request, ::protocol::login::v1::AdminResp* response, std::function<void(::grpc::Status)> f) {
-  ::grpc_impl::internal::CallbackUnaryCall(stub_->channel_.get(), stub_->rpcmethod_AdminOp_, context, request, response, std::move(f));
+void LoginAPI::Stub::async::AdminOp(::grpc::ClientContext* context, const ::protocol::login::v1::AdminReq* request, ::protocol::login::v1::AdminResp* response, std::function<void(::grpc::Status)> f) {
+  ::grpc::internal::CallbackUnaryCall< ::protocol::login::v1::AdminReq, ::protocol::login::v1::AdminResp, ::grpc::protobuf::MessageLite, ::grpc::protobuf::MessageLite>(stub_->channel_.get(), stub_->rpcmethod_AdminOp_, context, request, response, std::move(f));
 }
 
-void LoginAPI::Stub::experimental_async::AdminOp(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::AdminResp* response, std::function<void(::grpc::Status)> f) {
-  ::grpc_impl::internal::CallbackUnaryCall(stub_->channel_.get(), stub_->rpcmethod_AdminOp_, context, request, response, std::move(f));
-}
-
-void LoginAPI::Stub::experimental_async::AdminOp(::grpc::ClientContext* context, const ::protocol::login::v1::AdminReq* request, ::protocol::login::v1::AdminResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) {
-  ::grpc_impl::internal::ClientCallbackUnaryFactory::Create(stub_->channel_.get(), stub_->rpcmethod_AdminOp_, context, request, response, reactor);
-}
-
-void LoginAPI::Stub::experimental_async::AdminOp(::grpc::ClientContext* context, const ::grpc::ByteBuffer* request, ::protocol::login::v1::AdminResp* response, ::grpc::experimental::ClientUnaryReactor* reactor) {
-  ::grpc_impl::internal::ClientCallbackUnaryFactory::Create(stub_->channel_.get(), stub_->rpcmethod_AdminOp_, context, request, response, reactor);
-}
-
-::grpc::ClientAsyncResponseReader< ::protocol::login::v1::AdminResp>* LoginAPI::Stub::AsyncAdminOpRaw(::grpc::ClientContext* context, const ::protocol::login::v1::AdminReq& request, ::grpc::CompletionQueue* cq) {
-  return ::grpc_impl::internal::ClientAsyncResponseReaderFactory< ::protocol::login::v1::AdminResp>::Create(channel_.get(), cq, rpcmethod_AdminOp_, context, request, true);
+void LoginAPI::Stub::async::AdminOp(::grpc::ClientContext* context, const ::protocol::login::v1::AdminReq* request, ::protocol::login::v1::AdminResp* response, ::grpc::ClientUnaryReactor* reactor) {
+  ::grpc::internal::ClientCallbackUnaryFactory::Create< ::grpc::protobuf::MessageLite, ::grpc::protobuf::MessageLite>(stub_->channel_.get(), stub_->rpcmethod_AdminOp_, context, request, response, reactor);
 }
 
 ::grpc::ClientAsyncResponseReader< ::protocol::login::v1::AdminResp>* LoginAPI::Stub::PrepareAsyncAdminOpRaw(::grpc::ClientContext* context, const ::protocol::login::v1::AdminReq& request, ::grpc::CompletionQueue* cq) {
-  return ::grpc_impl::internal::ClientAsyncResponseReaderFactory< ::protocol::login::v1::AdminResp>::Create(channel_.get(), cq, rpcmethod_AdminOp_, context, request, false);
+  return ::grpc::internal::ClientAsyncResponseReaderHelper::Create< ::protocol::login::v1::AdminResp, ::protocol::login::v1::AdminReq, ::grpc::protobuf::MessageLite, ::grpc::protobuf::MessageLite>(channel_.get(), cq, rpcmethod_AdminOp_, context, request);
+}
+
+::grpc::ClientAsyncResponseReader< ::protocol::login::v1::AdminResp>* LoginAPI::Stub::AsyncAdminOpRaw(::grpc::ClientContext* context, const ::protocol::login::v1::AdminReq& request, ::grpc::CompletionQueue* cq) {
+  auto* result =
+    this->PrepareAsyncAdminOpRaw(context, request, cq);
+  result->StartCall();
+  return result;
 }
 
 LoginAPI::Service::Service() {
   AddMethod(new ::grpc::internal::RpcServiceMethod(
       LoginAPI_method_names[0],
       ::grpc::internal::RpcMethod::NORMAL_RPC,
-      new ::grpc::internal::RpcMethodHandler< LoginAPI::Service, ::protocol::login::v1::RegisterReq, ::protocol::login::v1::RegisterResp>(
-          std::mem_fn(&LoginAPI::Service::Register), this)));
+      new ::grpc::internal::RpcMethodHandler< LoginAPI::Service, ::protocol::login::v1::RegisterReq, ::protocol::login::v1::RegisterResp, ::grpc::protobuf::MessageLite, ::grpc::protobuf::MessageLite>(
+          [](LoginAPI::Service* service,
+             ::grpc::ServerContext* ctx,
+             const ::protocol::login::v1::RegisterReq* req,
+             ::protocol::login::v1::RegisterResp* resp) {
+               return service->Register(ctx, req, resp);
+             }, this)));
   AddMethod(new ::grpc::internal::RpcServiceMethod(
       LoginAPI_method_names[1],
       ::grpc::internal::RpcMethod::SERVER_STREAMING,
       new ::grpc::internal::ServerStreamingHandler< LoginAPI::Service, ::protocol::login::v1::LoginReq, ::protocol::login::v1::LoginResp>(
-          std::mem_fn(&LoginAPI::Service::Login), this)));
+          [](LoginAPI::Service* service,
+             ::grpc::ServerContext* ctx,
+             const ::protocol::login::v1::LoginReq* req,
+             ::grpc::ServerWriter<::protocol::login::v1::LoginResp>* writer) {
+               return service->Login(ctx, req, writer);
+             }, this)));
   AddMethod(new ::grpc::internal::RpcServiceMethod(
       LoginAPI_method_names[2],
       ::grpc::internal::RpcMethod::NORMAL_RPC,
-      new ::grpc::internal::RpcMethodHandler< LoginAPI::Service, ::protocol::login::v1::UpdateBasicInfoReq, ::protocol::login::v1::UpdateBasicInfoResp>(
-          std::mem_fn(&LoginAPI::Service::UpdateBasicInfo), this)));
+      new ::grpc::internal::RpcMethodHandler< LoginAPI::Service, ::protocol::login::v1::UpdateBasicInfoReq, ::protocol::login::v1::UpdateBasicInfoResp, ::grpc::protobuf::MessageLite, ::grpc::protobuf::MessageLite>(
+          [](LoginAPI::Service* service,
+             ::grpc::ServerContext* ctx,
+             const ::protocol::login::v1::UpdateBasicInfoReq* req,
+             ::protocol::login::v1::UpdateBasicInfoResp* resp) {
+               return service->UpdateBasicInfo(ctx, req, resp);
+             }, this)));
   AddMethod(new ::grpc::internal::RpcServiceMethod(
       LoginAPI_method_names[3],
       ::grpc::internal::RpcMethod::NORMAL_RPC,
-      new ::grpc::internal::RpcMethodHandler< LoginAPI::Service, ::protocol::login::v1::LogoutReq, ::protocol::login::v1::LogoutResp>(
-          std::mem_fn(&LoginAPI::Service::Logout), this)));
+      new ::grpc::internal::RpcMethodHandler< LoginAPI::Service, ::protocol::login::v1::LogoutReq, ::protocol::login::v1::LogoutResp, ::grpc::protobuf::MessageLite, ::grpc::protobuf::MessageLite>(
+          [](LoginAPI::Service* service,
+             ::grpc::ServerContext* ctx,
+             const ::protocol::login::v1::LogoutReq* req,
+             ::protocol::login::v1::LogoutResp* resp) {
+               return service->Logout(ctx, req, resp);
+             }, this)));
   AddMethod(new ::grpc::internal::RpcServiceMethod(
       LoginAPI_method_names[4],
       ::grpc::internal::RpcMethod::NORMAL_RPC,
-      new ::grpc::internal::RpcMethodHandler< LoginAPI::Service, ::protocol::login::v1::AdminReq, ::protocol::login::v1::AdminResp>(
-          std::mem_fn(&LoginAPI::Service::AdminOp), this)));
+      new ::grpc::internal::RpcMethodHandler< LoginAPI::Service, ::protocol::login::v1::AdminReq, ::protocol::login::v1::AdminResp, ::grpc::protobuf::MessageLite, ::grpc::protobuf::MessageLite>(
+          [](LoginAPI::Service* service,
+             ::grpc::ServerContext* ctx,
+             const ::protocol::login::v1::AdminReq* req,
+             ::protocol::login::v1::AdminResp* resp) {
+               return service->AdminOp(ctx, req, resp);
+             }, this)));
 }
 
 LoginAPI::Service::~Service() {
@@ -243,4 +249,5 @@ LoginAPI::Service::~Service() {
 }  // namespace protocol
 }  // namespace login
 }  // namespace v1
+#include <grpcpp/ports_undef.inc>
 

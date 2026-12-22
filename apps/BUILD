@@ -1,4 +1,4 @@
-# load("@rules_cc//cc:defs.bzl", "cc_library", "cc_binary")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 
 # https://docs.bazel.build/versions/master/be/c-cpp.html#cc_library
 cc_library(
@@ -143,41 +143,19 @@ cc_library(
 
 
 
-# # https://docs.bazel.build/versions/master/be/c-cpp.html#cc_library
-
-# # issue when building on MacOS:
-# # ProductName:    Mac OS X
-# # ProductVersion: 10.15.3
-# # BuildVersion:   19D76
-# # https://github.com/bazelbuild/bazel/issues/5391
-# # https://github.com/bazelbuild/bazel/issues/3860
-
-# # workaround:
-# # https://stackoverflow.com/questions/58908156/why-bazel-not-search-system-include-paths
-
-# # caution:
-# # mysql 8.0.1 removes my_bool
-# # https://github.com/Motion-Project/motion/issues/995
-
 cc_library(
     name = "3rd_mysqlplus",
     hdrs = [
-        "3rd/sql/mysqlplus.h", 
+        "3rd/sql/mysqlplus.h",
         "3rd/sql/polyfill/datetime.h",
         "3rd/sql/polyfill/function_traits.h",
         "3rd/sql/polyfill/optional.hpp"
     ],
-    # includes = [
-    #     "mysql/mysql.h",
-    #     "mysql/errmsg.h"
-    # ],
-    # copts = ["-I/usr/local/opt/mysql@5.7/include", "-L/usr/local/opt/mysql@5.7/lib"],
-    # copts = ["-I/usr/local/include"],
-
-    # linkopts = ["-lmysqlclient"],
-
+    # MariaDB Connector/C (the system MySQL client library on Arch):
+    # provides -lmariadb and, via .bazelrc, the -isystem /usr/include/mysql
+    # path used by mysqlplus.h's `#include <mysql.h>`.
     deps = [
-        "@usr_local//:mysql_build"
+        "//third_party:mariadb"
     ],
     visibility = ["//visibility:public"]
 )
@@ -268,7 +246,7 @@ cc_binary(
         ":login_defs",
         ":login_hub",
         ":utils_blocking_queue",
-        "@com_github_grpc_grpc//:grpc++",
+        "//third_party:grpcpp",
         "//apis:loginpb",
     ],
 )
@@ -284,7 +262,7 @@ cc_binary(
         ":3rd_json",
         ":utils_strings",
         ":login_defs",
-        "@com_github_grpc_grpc//:grpc++",
+        "//third_party:grpcpp",
         "//apis:loginpb",
     ],
 )
@@ -298,7 +276,7 @@ cc_binary(
     deps = [
         ":3rd_json",
         ":utils_strings",
-        "@com_github_grpc_grpc//:grpc++",
+        "//third_party:grpcpp",
         "//apis:loginpb",
     ],
 )
