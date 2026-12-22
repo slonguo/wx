@@ -112,6 +112,29 @@ cc_library(
     deps = [":3rd_md5"]
 )
 
+# The gRPC service, extracted from login_server.cc so tests can link and
+# drive it with doubles (IDao/Hub) instead of only through the server binary.
+cc_library(
+    name = "login_service",
+    srcs = ["login/service.cc"],
+    hdrs = ["login/service.hpp"],
+    deps = [
+        ":3rd_json",
+        ":3rd_loguru",
+        ":3rd_md5",
+        ":login_admin_handlers",
+        ":login_config",
+        ":login_dao",
+        ":login_defs",
+        ":login_hub",
+        ":login_proto_helper",
+        ":login_session",
+        ":utils_strings",
+        "//apis:loginpb",
+        "//third_party:grpcpp",
+    ],
+)
+
 # https://docs.bazel.build/versions/master/be/c-cpp.html#cc_library
 cc_library(
     name = "utils_blocking_queue",
@@ -122,7 +145,13 @@ cc_library(
 cc_library(
     name = "login_dao",
     srcs = ["login/dao.cc"],
-    hdrs = ["login/dao.hpp", "utils/conn_pool.hpp", "utils/time.hpp"],
+    hdrs = [
+        "login/dao.hpp",
+        "login/dao_iface.hpp",
+        "utils/conn_pool.hpp",
+        "utils/pool_stats.hpp",
+        "utils/time.hpp",
+    ],
     deps = [
         ":login_defs",
         ":login_config",
@@ -318,6 +347,7 @@ cc_binary(
         ":login_config",
         ":login_dao",
         ":login_admin_handlers",
+        ":login_service",
         ":login_defs",
         ":login_hub",
         ":utils_blocking_queue",

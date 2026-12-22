@@ -9,6 +9,7 @@
 
 #include "apps/3rd/sql/mysqlplus.h"
 #include "apps/3rd/loguru.hpp"
+#include "apps/utils/pool_stats.hpp"
 
 // reference:
 // https://github.com/active911/connection-pool
@@ -41,12 +42,6 @@ struct ConnectionAllocationFail : std::exception
     {
         return "connection allocation fail";
     };
-};
-
-struct PoolStats
-{
-    size_t poolSize;
-    size_t borrowedSize;
 };
 
 class ConnPool

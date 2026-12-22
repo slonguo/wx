@@ -10,6 +10,17 @@
 
 namespace login
 {
+AdminHandlers::AdminHandlers()
+    : AdminHandlers(Dao::Instance(), Hub::Instance())
+{
+}
+
+AdminHandlers::AdminHandlers(IDao &dao, Hub &hub)
+    : dao_(dao), hub_(hub)
+{
+    init();
+}
+
 using std::make_shared;
 using std::shared_ptr;
 
@@ -99,8 +110,8 @@ void AdminHandlers::inspectServer(string s1, string s2, AdminResp *resp)
 {
     // stats about: connection pool, hub, queue etc.
     // s1 and s2 are currently not used
-    auto hubStats = Hub::Instance().GetHubStats();
-    auto daoStats = Dao::Instance().GetDaoStats();
+    auto hubStats = hub_.GetHubStats();
+    auto daoStats = dao_.GetDaoStats();
     json j = {
         {"hub", {{"stream_count", hubStats.streamCount}}},
         {"db", {{"pool",{{"pool_size", daoStats.poolSize}, {"borrowed_size", daoStats.borrowedSize}}}}},
@@ -113,13 +124,13 @@ void AdminHandlers::broadcast(string s1, string s2, AdminResp *resp)
     // broadcast is used to test grpc stream
     // s2 is only a placeholder
     shared_ptr<MsgItem> pItem = make_shared<MsgItem>(MsgType::MT_Broadcast, s1);
-    Hub::Instance().Broadcast(pItem);
+    hub_.Broadcast(pItem);
 }
 
 void AdminHandlers::getUser(string s1, string s2, AdminResp *resp)
 {
     UserBasicInfo ubi;
-    if(Dao::Instance().GetUserBasicInfo(s1, ubi)){
+    if(dao_.GetUserBasicInfo(s1, ubi)){
         resp->set_result(json(ubi).dump(4));
     }else{
         resp->set_result("no such user");

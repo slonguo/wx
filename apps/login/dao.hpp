@@ -8,6 +8,7 @@
 
 #include "defs.hpp"
 #include "config.hpp"
+#include "apps/login/dao_iface.hpp"
 #include "apps/utils/conn_pool.hpp"
 
 #include "apis/cpp/protocol/v1/login.pb.h"
@@ -34,7 +35,9 @@ using utils::ConnPool;
 using utils::DBConfig;
 using utils::PoolStats;
 
-class Dao
+// MySQL-backed IDao. `virtual`/`override` on the data methods lets the RPC
+// service be tested against apps/tests/fake_dao.hpp instead (see IDao).
+class Dao : public IDao
 {
 public:
     static Dao &Instance()
@@ -48,19 +51,19 @@ public:
 
     bool Init(DBConfig);
 
-    PoolStats GetDaoStats() { return cp_.getStats(); }
+    PoolStats GetDaoStats() override { return cp_.getStats(); }
 
-    bool AddRegisterInfo(const RegisterReq *req);
-    bool GetUserBasicInfo(string userName, UserBasicInfo &ubi);
-    bool GetUserSecureInfo(string userName, UserSecureInfo &usi);
-    bool GetUserSecureInfoByPhone(string userName, UserSecureInfo &usi);
-    bool GetUserLastLoginInfo(string userName, UserLoginInfo &uli);
-    bool UpdateUserBasicInfo(string userName, const BasicInfoItem &ubi);
+    bool AddRegisterInfo(const RegisterReq *req) override;
+    bool GetUserBasicInfo(string userName, UserBasicInfo &ubi) override;
+    bool GetUserSecureInfo(string userName, UserSecureInfo &usi) override;
+    bool GetUserSecureInfoByPhone(string phoneNumber, UserSecureInfo &usi) override;
+    bool GetUserLastLoginInfo(string userName, UserLoginInfo &uli) override;
+    bool UpdateUserBasicInfo(string userName, const BasicInfoItem &ubi) override;
     // AddLoginInfo inserts the login row and reports its primary key in
     // loginRowId; UpdateLogoutInfo closes that exact row so a stale session
     // can never stamp a later session's row.
-    bool AddLoginInfo(const LoginReq *req, uint64_t &loginRowId);
-    bool UpdateLogoutInfo(string userName, uint64_t loginRowId);
+    bool AddLoginInfo(const LoginReq *req, uint64_t &loginRowId) override;
+    bool UpdateLogoutInfo(string userName, uint64_t loginRowId) override;
 
 private:
     Dao() {}
