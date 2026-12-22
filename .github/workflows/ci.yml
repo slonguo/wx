@@ -1,0 +1,53 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# The build deliberately links the *system* grpc / protobuf / mariadb-libs /
+# gtest packages (see third_party/BUILD: a hand-written linkopts closure taken
+# from `pkg-config --libs protobuf grpc++ grpc` on Arch). That makes the build
+# non-hermetic, so CI has to be Arch Linux too - an Ubuntu runner has a
+# different library set with different sonames and the link would not resolve.
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    steps:
+      # before actions/checkout, which needs git
+      - name: Install toolchain and system libraries
+        run: |
+          pacman -Syu --noconfirm --needed \
+            base-devel git clang bazel pkgconf \
+            grpc protobuf mariadb-libs gtest python
+
+      - uses: actions/checkout@v4
+
+      # -Wall -Wextra are on by default (.bazelrc); this promotes them so a
+      # new warning fails the build instead of scrolling past.
+      - name: Build (warnings are errors)
+        run: bazel build //... --config=werror
+
+      - name: Test
+        run: bazel test //... --test_output=errors
+
+      # UndefinedBehaviourSanitizer over the whole suite. It has earned its
+      # place: it flagged SetKickMode being handed an out-of-range enum value
+      # and, before that, the negative lookup-table index in bin2ascii.
+      # (ASan is not run here - see the note in .bazelrc about libprotobuf.)
+      - name: Test under UBSan
+        run: bazel test //... --config=san --test_output=errors
+
+      # Nothing else keeps the checked-in generated sources in step with the
+      # .proto files: the build consumes apis/cpp/**, not apis/protocol/**,
+      # so a proto edit without a regeneration would go unnoticed.
+      - name: Generated protobuf/gRPC sources are up to date
+        run: |
+          ./build_proto.sh
+          if ! git diff --exit-code -- apis/cpp; then
+            echo "::error::apis/cpp does not match apis/protocol - run ./build_proto.sh and commit the result"
+            git diff --stat -- apis/cpp
+            exit 1
+          fi
