@@ -102,29 +102,55 @@ public:
         if (!s.good())
             return false;
 
+        LoginConfig parsed;
         try
         {
             json j;
             s >> j;
-            lc_ = j.get<LoginConfig>();
+            parsed = j.get<LoginConfig>();
         }
         catch (...)
         {
             LOG_F(ERROR, "JSON deserialization error for file:%s", configFile.c_str());
             return false;
         }
+
+        // publish under the write lock, so a concurrent reader never sees a
+        // half-swapped LoginConfig
+        unique_lock<shared_mutex> lock(mutex_);
+        lc_ = parsed;
         return true;
     }
 
-    const LoginConfig &GetConfig() { return lc_; }
-    const LogConfig &GetLogConfig() { return lc_.log; }
-    const DBConfig &GetDBConfig() { return lc_.db; }
-    const SvrConfig &GetSvrConfig() { return lc_.svr; }
+    // Every accessor copies out under the lock rather than returning a
+    // reference into lc_. A reference outlives the lock that produced it:
+    // `config show` used to serialize the whole LoginConfig while SetKickMode
+    // was rewriting it (docs/issues.md issue 6), and GetAdminConfig() looked
+    // synchronized while handing back exactly such a dangling-by-safety
+    // reference. GetKickMode below is the accessor for the only mutable field.
 
-    const AdminConfig &GetAdminConfig()
+    LoginConfig GetConfig()
     {
         shared_lock<shared_mutex> lock(mutex_);
-        return lc_.admin;
+        return lc_;
+    }
+
+    LogConfig GetLogConfig()
+    {
+        shared_lock<shared_mutex> lock(mutex_);
+        return lc_.log;
+    }
+
+    DBConfig GetDBConfig()
+    {
+        shared_lock<shared_mutex> lock(mutex_);
+        return lc_.db;
+    }
+
+    SvrConfig GetSvrConfig()
+    {
+        shared_lock<shared_mutex> lock(mutex_);
+        return lc_.svr;
     }
 
     KickMode GetKickMode()
@@ -133,12 +159,19 @@ public:
         return lc_.admin.kick_mode;
     }
 
-    bool SetKickMode(KickMode km)
+    // Takes the raw int, not a KickMode: the value arrives as an int from
+    // admin JSON (and from tests probing the bounds), and forming an out of
+    // range enum value before validating it is itself undefined - UBSan
+    // flagged exactly that: "load of value 4242, which is not a valid value
+    // for type 'KickMode'". Checking as an int and casting only once it is
+    // known good keeps the stored value a real enumerator, which is what
+    // GetKickMode hands back and doLogin branches on.
+    bool SetKickMode(int km)
     {
         if (km > KM_Init && km < KM_CNT)
         {
             unique_lock<shared_mutex> lock(mutex_);
-            lc_.admin.kick_mode = km;
+            lc_.admin.kick_mode = static_cast<KickMode>(km);
             return true;
         }
         return false;
@@ -148,7 +181,10 @@ private:
     Config() {}
 
 private:
-    login::LoginConfig lc_;
+    // value-initialized: Config::Instance() is reachable before Init() (the
+    // RPC service only needs kick_mode), and {} leaves nothing indeterminate
+    // for a reader to trip over if that happens
+    login::LoginConfig lc_{};
     mutable shared_mutex mutex_;
 };
 

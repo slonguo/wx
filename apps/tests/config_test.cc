@@ -3,12 +3,17 @@
 // admin `config show` output is built from. Replaces the old main() form,
 // which needed a config file passed by hand and always exited 0.
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <thread>
+#include <type_traits>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -150,7 +155,9 @@ TEST_F(ConfigTest, SetKickModeAcceptsValidModesOnly)
     EXPECT_FALSE(Config::Instance().SetKickMode(KM_CNT));
     EXPECT_EQ(KM_KickOld, Config::Instance().GetKickMode());
 
-    EXPECT_FALSE(Config::Instance().SetKickMode(static_cast<KickMode>(4242)));
+    EXPECT_FALSE(Config::Instance().SetKickMode(4242));
+    EXPECT_EQ(KM_KickOld, Config::Instance().GetKickMode());
+    EXPECT_FALSE(Config::Instance().SetKickMode(-1));
     EXPECT_EQ(KM_KickOld, Config::Instance().GetKickMode());
 }
 
@@ -163,6 +170,84 @@ TEST_F(ConfigTest, KickModeAccessorsReturnValuesNotReferences)
     KickMode snapshot = Config::Instance().GetKickMode();
     Config::Instance().SetKickMode(KM_KickNew);
     EXPECT_EQ(KM_KickOld, snapshot); // the snapshot is not an alias for lc_
+}
+
+TEST_F(ConfigTest, EveryAccessorReturnsValuesNotReferences)
+{
+    // The rest of the accessors handed out references into lc_ with no lock
+    // at all, so `admin config show` could serialize the whole LoginConfig
+    // while SetKickMode rewrote it (docs/issues.md issue 6). GetAdminConfig()
+    // even took the shared lock and then returned a reference, releasing it
+    // before the caller read anything.
+    static_assert(std::is_same_v<decltype(Config::Instance().GetConfig()), LoginConfig>,
+                  "GetConfig must return by value");
+    static_assert(std::is_same_v<decltype(Config::Instance().GetLogConfig()), LogConfig>,
+                  "GetLogConfig must return by value");
+    static_assert(std::is_same_v<decltype(Config::Instance().GetDBConfig()), DBConfig>,
+                  "GetDBConfig must return by value");
+    static_assert(std::is_same_v<decltype(Config::Instance().GetSvrConfig()), SvrConfig>,
+                  "GetSvrConfig must return by value");
+
+    // and the copies really are copies
+    LoginConfig copy = Config::Instance().GetConfig();
+    copy.svr.endpoint = "0.0.0.0:1";
+    copy.admin.kick_mode = KM_KickNew;
+    copy.db.pool_size = 999;
+    EXPECT_NE("0.0.0.0:1", Config::Instance().GetSvrConfig().endpoint);
+    EXPECT_NE(999u, Config::Instance().GetDBConfig().pool_size);
+    EXPECT_EQ(KM_KickOld, Config::Instance().GetKickMode());
+}
+
+TEST_F(ConfigTest, ReadersAndTheKickModeWriterMayRunTogether)
+{
+    // The shape that used to race: the admin `config show` path copying the
+    // whole LoginConfig while the login hot path reads kick_mode and an admin
+    // command writes it. Run this under --config=tsan to have ThreadSanitizer
+    // police the shared_mutex.
+    std::atomic<bool> stop{false};
+    std::atomic<long> reads{0};
+    std::atomic<long> writes{0};
+    std::vector<std::thread> readers;
+    for (int i = 0; i < 4; ++i)
+    {
+        readers.emplace_back([&] {
+            while (!stop.load(std::memory_order_relaxed))
+            {
+                const LoginConfig lc = Config::Instance().GetConfig();
+                const KickMode km = Config::Instance().GetKickMode();
+                EXPECT_TRUE(km == KM_KickOld || km == KM_KickNew);
+                EXPECT_FALSE(lc.svr.endpoint.empty());
+                reads.fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+    }
+
+    // Keep writing until the readers have demonstrably been through the lock.
+    // A fixed iteration count could finish before a reader is ever scheduled,
+    // which would leave this test asserting nothing (it did exactly that under
+    // ASan the first time it was run).
+    constexpr long kMinReads = 2000;
+    constexpr long kMinWrites = 200;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    for (int i = 0;
+         (reads.load() < kMinReads || writes.load() < kMinWrites) &&
+         std::chrono::steady_clock::now() < deadline;
+         ++i)
+    {
+        ASSERT_TRUE(Config::Instance().SetKickMode(i % 2 ? KM_KickNew : KM_KickOld));
+        writes.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    stop.store(true, std::memory_order_relaxed);
+    for (auto &reader : readers)
+    {
+        reader.join();
+    }
+
+    EXPECT_GE(writes.load(), kMinWrites) << "the writer never got to contend";
+    EXPECT_GE(reads.load(), kMinReads) << "the readers never got to contend";
+    EXPECT_TRUE(Config::Instance().GetKickMode() == KM_KickNew ||
+                Config::Instance().GetKickMode() == KM_KickOld);
 }
 
 TEST_F(ConfigTest, LoginConfigSerializesBackAndForth)

@@ -83,10 +83,11 @@ void AdminHandlers::setConfig(string s1, string s2, AdminResp *resp)
             auto j = json::parse(s2);
             if (j.find("kick_mode") != j.end())
             {
-                auto km = j["kick_mode"].get<int>();
-                if (km > login::KM_Init && km < login::KM_CNT)
+                // SetKickMode owns the range check, so the value is not
+                // converted to KickMode here (that would be UB for anything
+                // outside the enumerators) and the bound is not duplicated
+                if (Config::Instance().SetKickMode(j["kick_mode"].get<int>()))
                 {
-                    Config::Instance().SetKickMode(login::KickMode(km));
                     return;
                 }
             }
@@ -106,7 +107,11 @@ void AdminHandlers::setConfig(string s1, string s2, AdminResp *resp)
     SetAdminResp(resp, RespCode::Invalid_Config);
 }
 
-void AdminHandlers::inspectServer(string s1, string s2, AdminResp *resp)
+// The admin handler signatures are uniform (f1, f2 and the response are all
+// present even when a subcommand ignores some of them) so the dispatch table
+// can hold them as one function-pointer type; [[maybe_unused]] says which
+// ones a given subcommand deliberately does not look at.
+void AdminHandlers::inspectServer([[maybe_unused]] string s1, [[maybe_unused]] string s2, AdminResp *resp)
 {
     // stats about: connection pool, hub, queue etc.
     // s1 and s2 are currently not used
@@ -119,15 +124,16 @@ void AdminHandlers::inspectServer(string s1, string s2, AdminResp *resp)
     resp->set_result(j.dump(4));
 }
 
-void AdminHandlers::broadcast(string s1, string s2, AdminResp *resp)
+void AdminHandlers::broadcast(string s1, [[maybe_unused]] string s2, [[maybe_unused]] AdminResp *resp)
 {
     // broadcast is used to test grpc stream
-    // s2 is only a placeholder
+    // s2 is only a placeholder, and nothing is reported back: every client
+    // that is connected simply receives the message
     shared_ptr<MsgItem> pItem = make_shared<MsgItem>(MsgType::MT_Broadcast, s1);
     hub_.Broadcast(pItem);
 }
 
-void AdminHandlers::getUser(string s1, string s2, AdminResp *resp)
+void AdminHandlers::getUser(string s1, [[maybe_unused]] string s2, AdminResp *resp)
 {
     UserBasicInfo ubi;
     if(dao_.GetUserBasicInfo(s1, ubi)){
