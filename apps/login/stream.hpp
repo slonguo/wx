@@ -3,6 +3,7 @@
 
 #include <string>
 #include <queue>
+#include <chrono>
 
 #include "defs.hpp"
 #include "apps/utils/blocking_queue.hpp"
@@ -16,17 +17,22 @@ using utils::BlockingQueue;
 class StreamItem
 {
 public:
-    StreamItem(const string name) : userName(name) {}
+    // sessionId is the user_login_tab row id of the login this stream
+    // belongs to, so every logout stamp can be scoped to its own session
+    StreamItem(const string name, uint64_t sessionId) : userName(name), sessionId_(sessionId) {}
     ~StreamItem() {}
 
     StreamItem(const StreamItem &) = delete;
     StreamItem &operator=(StreamItem &) = delete;
 
-    shared_ptr<MsgItem> GetMsgItem()
+    uint64_t SessionId() const { return sessionId_; }
+
+    // timed pop: returns false when no message arrived within the timeout,
+    // letting the handler poll for client cancellation instead of blocking
+    // forever on a vanished client
+    bool GetMsgItem(shared_ptr<MsgItem> &out, std::chrono::milliseconds timeout)
     {
-        shared_ptr<MsgItem> p;
-        bq_.pop(p);
-        return p;
+        return bq_.pop_for(out, timeout);
     }
 
 public:
@@ -37,6 +43,7 @@ public:
 
 private:
     string userName;
+    uint64_t sessionId_;
 
     // TODO(slonguo): We use an in-memory queue here for simplification.
     // we can use Redis BRPOPLPUSH command https://redis.io/commands/brpoplpush for decoupling, persistence and robustness etc.

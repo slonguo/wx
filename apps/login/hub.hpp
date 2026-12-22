@@ -47,6 +47,9 @@ public:
     shared_ptr<StreamItem> GetUser(string);
     void AddUser(string, shared_ptr<StreamItem>);
     void DelUser(string);
+    // erase only if the mapped stream is still `stream`; an old handler
+    // draining after a kick must not evict the newer session's entry
+    void DelUserIf(string, shared_ptr<StreamItem>);
 
 private:
     Hub() {}

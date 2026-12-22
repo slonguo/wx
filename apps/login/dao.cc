@@ -186,7 +186,7 @@ bool Dao::UpdateUserBasicInfo(string userName, const BasicInfoItem &ubi)
     return true;
 }
 
-bool Dao::AddLoginInfo(const LoginReq *req)
+bool Dao::AddLoginInfo(const LoginReq *req, uint64_t &loginRowId)
 {
     shared_ptr<connection> conn = cp_.get();
     uint64_t nowT = utils::NowSec();
@@ -207,23 +207,35 @@ bool Dao::AddLoginInfo(const LoginReq *req)
         deviceInfo.device_name(),
         deviceInfo.device_id(),
         nowT);
-    stmt.execute();
+    if (!stmt.execute())
+    {
+        // e.g. duplicate (user_name, login_time) when two logins land in the
+        // same second — must not fall through with a stale last_insert_id()
+        // from whatever the pooled connection inserted last
+        cp_.release(conn);
+        return false;
+    }
+
+    // the row's AUTO_INCREMENT id identifies this session; read it on the
+    // same connection the insert ran on, before releasing it to the pool
+    loginRowId = conn->last_insert_id();
 
     cp_.release(conn);
     return true;
 }
 
-bool Dao::UpdateLogoutInfo(string userName)
+bool Dao::UpdateLogoutInfo(string userName, uint64_t loginRowId)
 {
     shared_ptr<connection> conn = cp_.get();
     uint64_t nowT = utils::NowSec();
-    // logout_time == 0 marks the still-open session (see confs/login_db.sql default),
-    // so close it directly instead of relying on the MySQL-only
-    // `update ... order by ... limit 1` syntax
+    // scope the update to the exact row opened by AddLoginInfo: a
+    // name-only update (even with the logout_time = 0 guard) would also
+    // close the row of a *newer* session belonging to the same user when
+    // an old, already-kicked stream drains and stamps its "logout"
     prepared_stmt stmt(
         *conn.get(),
-        "update user_login_tab set logout_time = ? where user_name = ? and logout_time = 0");
-    stmt.bind_param(nowT, userName);
+        "update user_login_tab set logout_time = ? where id = ? and user_name = ? and logout_time = 0");
+    stmt.bind_param(nowT, loginRowId, userName);
     stmt.execute();
 
     cp_.release(conn);

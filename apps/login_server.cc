@@ -1,5 +1,6 @@
 #include <string>
 #include <memory>
+#include <chrono>
 
 #include <grpcpp/grpcpp.h>
 #include <google/protobuf/util/json_util.h>
@@ -174,7 +175,7 @@ public:
         //      3. send a kickout message to previous stream
         //      4. drain old stream
         // 2. else return already logged in
-        if (Hub::Instance().GetUser(userName))
+        if (auto oldStream = Hub::Instance().GetUser(userName))
         {
 
             auto kickMode = Config::Instance().GetKickMode();
@@ -193,7 +194,9 @@ public:
                     return Status::OK;
                 }
 
-                Dao::Instance().UpdateLogoutInfo(userName);
+                // close the kicked session's own row, not whatever row happens
+                // to be open for this user name
+                Dao::Instance().UpdateLogoutInfo(userName, oldStream->SessionId());
 
                 string deviceS;
                 MessageToJsonString(deviceInfo, &deviceS, options);
@@ -213,20 +216,47 @@ public:
             }
         }
 
+        // insert the login row first: the stream carries the row id so all
+        // its logout stamps (logout/kick/disconnect) hit its own session row
+        uint64_t loginRowId = 0;
+        if (!Dao::Instance().AddLoginInfo(req, loginRowId))
+        {
+            LOG_F(INFO, "add login info failed for %s", userName.c_str());
+            SetCommonHeaderResp(header, RespCode::Internal_DB_Error);
+            resp.mutable_header()->CopyFrom(header);
+            writer->Write(resp);
+            return Status::OK;
+        }
+
         // make a new stream
-        shared_ptr<StreamItem> userStream = make_shared<StreamItem>(userName);
+        shared_ptr<StreamItem> userStream = make_shared<StreamItem>(userName, loginRowId);
 
         Hub::Instance().AddUser(userName, userStream);
-        Dao::Instance().AddLoginInfo(req);
 
         // for new stream, send user basic info
         shared_ptr<MsgItem> pBasic = make_shared<MsgItem>(MsgType::MT_LoginSucceed, json(ubi).dump(4));
         Hub::Instance().AddMsg(userName, pBasic);
 
+        // wake up at least this often to notice a client that died without
+        // going through logout (blocking pop() would strand this handler,
+        // and the hub entry, forever)
+        constexpr auto kPopTimeout = std::chrono::milliseconds(500);
+
         while (1)
         {
             // optimize: batch send
-            shared_ptr<MsgItem> pItem = userStream->GetMsgItem();
+            shared_ptr<MsgItem> pItem;
+            if (!userStream->GetMsgItem(pItem, kPopTimeout))
+            {
+                if (ctx->IsCancelled())
+                {
+                    LOG_F(INFO, "client for %s vanished without logout, cleaning up stream", userName.c_str());
+                    Dao::Instance().UpdateLogoutInfo(userName, userStream->SessionId());
+                    Hub::Instance().DelUserIf(userName, userStream);
+                    return Status::OK;
+                }
+                continue;
+            }
             if (!login::IsValidMsgType(pItem->type))
             {
                 LOG_F(INFO, "invalid msg type:%d, msg:%s", pItem->type, pItem->content.c_str());
@@ -252,8 +282,9 @@ public:
                 LOG_F(INFO, "user %s logged/kicked out. type:%d, msg:%s", userName.c_str(), pItem->type, pItem->content.c_str());
                 LOG_F(INFO, "draining stream for %s", userName.c_str());
 
-                // update logout info to db
-                Dao::Instance().UpdateLogoutInfo(userName);
+                // update logout info to db, scoped to this session's row
+                Dao::Instance().UpdateLogoutInfo(userName, userStream->SessionId());
+                Hub::Instance().DelUserIf(userName, userStream);
 
                 return Status::OK;
             }

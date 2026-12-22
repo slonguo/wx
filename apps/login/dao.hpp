@@ -56,8 +56,11 @@ public:
     bool GetUserSecureInfoByPhone(string userName, UserSecureInfo &usi);
     bool GetUserLastLoginInfo(string userName, UserLoginInfo &uli);
     bool UpdateUserBasicInfo(string userName, const BasicInfoItem &ubi);
-    bool AddLoginInfo(const LoginReq *req);
-    bool UpdateLogoutInfo(string userName);
+    // AddLoginInfo inserts the login row and reports its primary key in
+    // loginRowId; UpdateLogoutInfo closes that exact row so a stale session
+    // can never stamp a later session's row.
+    bool AddLoginInfo(const LoginReq *req, uint64_t &loginRowId);
+    bool UpdateLogoutInfo(string userName, uint64_t loginRowId);
 
 private:
     Dao() {}

@@ -59,4 +59,16 @@ void Hub::DelUser(string userName)
     unique_lock<shared_mutex> lock(mutex_);
     mapper_.erase(userName);
 }
+
+void Hub::DelUserIf(string userName, shared_ptr<StreamItem> stream)
+{
+    unique_lock<shared_mutex> lock(mutex_);
+    auto iter = mapper_.find(userName);
+    // compare stream identity: if a newer login already replaced the entry,
+    // leave it alone for its own handler to clean up
+    if (iter != mapper_.end() && iter->second == stream)
+    {
+        mapper_.erase(iter);
+    }
+}
 } // namespace login

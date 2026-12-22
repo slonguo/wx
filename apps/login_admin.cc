@@ -100,7 +100,14 @@ int main(int argc, char **argv)
     while (1)
     {
         std::cout << adminPrompt;
-        std::getline(std::cin, line);
+        // on EOF (Ctrl-D / piped input) getline keeps failing and leaves
+        // `line` stale — leaving it to the empty-check below would spin
+        // reprinting the prompt forever, so exit the loop here
+        if (!std::getline(std::cin, line))
+        {
+            cout << endl;
+            break;
+        }
         auto elts = utils::splitByWhitespace(line);
         if (elts.empty()) continue;
         string cmd = elts[0];
