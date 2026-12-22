@@ -205,12 +205,12 @@ try:
     session.send(f"login {compact(mock('login', user))}")
     check("login stream sends MT_LoginSucceed", session.wait_for(rf"msg_type\D*{MT_LOGIN_SUCCEED}\b"))
 
-    # NB: UpdateBasicInfo/Logout leave the response header unset on success
-    # (only the failure branches stamp it), so these are asserted on their
-    # observable effect rather than on a response code
+    # UpdateBasicInfo/Logout now stamp the response header on success too
+    # (docs/issues.md issue C: only the failure branches used to), so the
+    # response code is a usable assertion here
     upd = mock("update", user)
     out = run("login-client", [f"update {compact(upd)}"])
-    check("update basic info ok", code_of(out) in (None, 0))
+    check("update basic info ok", code_of(out) == 0)
     check("update is pushed to the open stream", session.wait_for(rf"msg_type\D*{MT_USER_INFO}\b"))
     record = admin_result([f"getuser {user}"])
     check("update persisted to the db", record["avatar"] == upd["info"]["avatar"], str(record))
@@ -237,10 +237,10 @@ try:
     out = run("login-admin", ['config set {"kick_mode":2}'])
     check("config set kick-new accepted", code_of(out) == 0)
 
-    # user_login_tab has UNIQUE (user_name, login_time) with login_time in
-    # seconds, so two logins of the same user inside one second collide and
-    # come back as Internal_DB_Error; space them out
-    time.sleep(1.1)
+    # user_login_tab no longer has a unique (user_name, login_time), so two
+    # logins of the same user inside the same second are fine now; this short
+    # pause only lets the previous stream settle before the next login
+    time.sleep(0.2)
 
     # second login while the first is connected must be refused in kick-new
     intruder = Session("login-client")
@@ -250,7 +250,7 @@ try:
 
     out = run("login-admin", ['config set {"kick_mode":1}'])
     check("config set kick-old accepted", code_of(out) == 0)
-    time.sleep(1.1)
+    time.sleep(0.2)
 
     intruder2 = Session("login-client")
     sessions.append(intruder2)
@@ -262,7 +262,7 @@ try:
     # threaded and stays parked in the login Read loop (that is why the
     # README walkthrough uses two terminals)
     out = run("login-client", [f"logout {compact(mock('logout', user))}"])
-    check("logout rpc ok", code_of(out) in (None, 0))
+    check("logout rpc ok", code_of(out) == 0)
     check("logout ends the stream", intruder2.wait_for(rf"msg_type\D*{MT_LOGOUT}\b"))
 
     time.sleep(1.0)  # let the handler finish its cleanup

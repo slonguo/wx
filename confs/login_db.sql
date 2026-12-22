@@ -35,7 +35,15 @@ CREATE TABLE `user_login_tab` (
   `login_time` bigint(20) unsigned NOT NULL DEFAULT '0',
   `logout_time` bigint(10) unsigned NOT NULL DEFAULT '0',
   PRIMARY KEY (`id`),
-  UNIQUE KEY `idx_uniq_user_login` (`user_name`,`login_time`) USING BTREE
+  -- (user_name, login_time) is a plain index, deliberately **not** unique.
+  -- login_time is second-granular, so a unique key here made a user's second
+  -- login within the same second fail on the duplicate key: AddLoginInfo
+  -- returned false and the client got Internal_DB_Error for logging in twice
+  -- in a second (the kick-old path in tools/smoke_test.py reproduced it every
+  -- run until it grew a sleep). The row identity is `id`, which the stream
+  -- carries as its session id; this index only serves the
+  -- "last login for this user" query.
+  KEY `idx_user_login` (`user_name`,`login_time`) USING BTREE
 ) ENGINE=InnoDB AUTO_INCREMENT=7 DEFAULT CHARSET=utf8mb4;
 
 -- ----------------------------
