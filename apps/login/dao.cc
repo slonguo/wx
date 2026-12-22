@@ -11,6 +11,7 @@
 namespace login
 {
 using login::UserStatus;
+using utils::ConnGuard;
 
 bool Dao::Init(DBConfig dc)
 {
@@ -21,7 +22,7 @@ bool Dao::AddRegisterInfo(const RegisterReq *req)
 {
     LOG_F(INFO, "start add register info");
     string passwd(req->header().token().substr(0, 32));
-    shared_ptr<connection> conn = cp_.get();
+    ConnGuard conn(cp_);
     uint64_t nowT = utils::NowSec();
 
     auto header = req->header();
@@ -34,7 +35,7 @@ bool Dao::AddRegisterInfo(const RegisterReq *req)
 
     // begin transaction
     prepared_stmt s1(
-        *conn.get(),
+        *conn,
         "insert into user_secure_tab set user_name = ?, phone_number = ?, passwd = ?, status = ?, ctime = ?, mtime = ?");
 
     s1.bind_param(userName, phoneNumber, passwd, int(US_Init), nowT, nowT);
@@ -42,14 +43,14 @@ bool Dao::AddRegisterInfo(const RegisterReq *req)
     LOG_F(INFO, "secure info added");
 
     prepared_stmt s2(
-        *conn.get(),
+        *conn,
         "insert into user_basic_tab set user_name = ?, ctime=?, mtime=?");
     s2.bind_param(userName, nowT, nowT);
     s2.execute();
     LOG_F(INFO, "basic info added");
 
     prepared_stmt s3(
-        *conn.get(),
+        *conn,
         "insert into user_register_tab set user_name = ?, system_type = ?, device_type = ?, channel_type = ?, device_name = ?, device_id = ?, ctime = ?");
     s3.bind_param(
         userName,
@@ -64,7 +65,6 @@ bool Dao::AddRegisterInfo(const RegisterReq *req)
     LOG_F(INFO, "register info added");
 
     // end transaction
-    cp_.release(conn);
     return true;
 }
 
@@ -81,14 +81,12 @@ bool Dao::GetUserBasicInfo(string userName, UserBasicInfo &ubi)
     {
         return false;
     }
-    shared_ptr<connection> conn = cp_.get();
+    ConnGuard conn(cp_);
     auto res = conn->query("select user_name, user_nick, gender, avatar, signature from user_basic_tab where user_name = \"%s\" limit 1", userName.c_str());
     if (!res.is_empty())
     {
         res.fetch(ubi.userName, ubi.userNick, ubi.gender, ubi.avatar, ubi.signature);
     }
-
-    cp_.release(conn);
     return !res.is_empty();
 }
 
@@ -106,14 +104,12 @@ bool Dao::GetUserSecureInfo(string userName, UserSecureInfo &usi)
         return false;
     }
 
-    shared_ptr<connection> conn = cp_.get();
+    ConnGuard conn(cp_);
     auto res = conn->query("select user_name, phone_number, passwd, status from user_secure_tab where user_name = \"%s\" limit 1", userName.c_str());
     if (!res.is_empty())
     {
         res.fetch(usi.userName, usi.phoneNumber, usi.passwd, usi.status);
     }
-
-    cp_.release(conn);
     return !res.is_empty();
 }
 
@@ -132,14 +128,12 @@ bool Dao::GetUserSecureInfoByPhone(string phoneNumber, UserSecureInfo &usi)
     }
 
     LOG_F(INFO, "begin GetUserSecureInfoByPhone. phone:%s", phoneNumber.c_str());
-    shared_ptr<connection> conn = cp_.get();
+    ConnGuard conn(cp_);
     auto res = conn->query("select user_name, phone_number, passwd, status from user_secure_tab where phone_number = \"%s\" limit 1", phoneNumber.c_str());
     if (!res.is_empty())
     {
         res.fetch(usi.userName, usi.phoneNumber, usi.passwd, usi.status);
     }
-
-    cp_.release(conn);
     return !res.is_empty();
 }
 
@@ -157,7 +151,7 @@ bool Dao::GetUserLastLoginInfo(string userName, UserLoginInfo &uli)
         return false;
     }
 
-    shared_ptr<connection> conn = cp_.get();
+    ConnGuard conn(cp_);
     auto res = conn->query(
         "select system_type, device_type, channel_type, device_name, device_id, ip, login_time, logout_time from user_login_tab where user_name = \"%s\" order by login_time desc limit 1",
         userName.c_str());
@@ -165,30 +159,26 @@ bool Dao::GetUserLastLoginInfo(string userName, UserLoginInfo &uli)
     {
         res.fetch(uli.systemType, uli.deviceType, uli.channelType, uli.deviceName, uli.deviceID, uli.IP, uli.loginTime, uli.logoutTime);
     }
-
-    cp_.release(conn);
     return !res.is_empty();
 }
 
 bool Dao::UpdateUserBasicInfo(string userName, const BasicInfoItem &ubi)
 {
-    shared_ptr<connection> conn = cp_.get();
+    ConnGuard conn(cp_);
     uint64_t nowT = utils::NowSec();
 
     prepared_stmt s1(
-        *conn.get(),
+        *conn,
         "update user_basic_tab set user_nick = ?, gender = ?, avatar = ?, signature = ?, mtime = ? where user_name = ? limit 1");
 
     s1.bind_param(ubi.user_nick(), ubi.gender(), ubi.avatar(), ubi.signature(), nowT, userName);
     s1.execute();
-    cp_.release(conn);
-
     return true;
 }
 
 bool Dao::AddLoginInfo(const LoginReq *req, uint64_t &loginRowId)
 {
-    shared_ptr<connection> conn = cp_.get();
+    ConnGuard conn(cp_);
     uint64_t nowT = utils::NowSec();
 
     auto header = req->header();
@@ -196,7 +186,7 @@ bool Dao::AddLoginInfo(const LoginReq *req, uint64_t &loginRowId)
     string userName = header.user_name();
 
     prepared_stmt stmt(
-        *conn.get(),
+        *conn,
         "insert into user_login_tab set user_name = ?, system_type = ?, device_type = ?, channel_type = ?, device_name = ?, device_id = ?, login_time = ?");
 
     stmt.bind_param(
@@ -212,33 +202,28 @@ bool Dao::AddLoginInfo(const LoginReq *req, uint64_t &loginRowId)
         // e.g. duplicate (user_name, login_time) when two logins land in the
         // same second — must not fall through with a stale last_insert_id()
         // from whatever the pooled connection inserted last
-        cp_.release(conn);
         return false;
     }
 
     // the row's AUTO_INCREMENT id identifies this session; read it on the
     // same connection the insert ran on, before releasing it to the pool
     loginRowId = conn->last_insert_id();
-
-    cp_.release(conn);
     return true;
 }
 
 bool Dao::UpdateLogoutInfo(string userName, uint64_t loginRowId)
 {
-    shared_ptr<connection> conn = cp_.get();
+    ConnGuard conn(cp_);
     uint64_t nowT = utils::NowSec();
     // scope the update to the exact row opened by AddLoginInfo: a
     // name-only update (even with the logout_time = 0 guard) would also
     // close the row of a *newer* session belonging to the same user when
     // an old, already-kicked stream drains and stamps its "logout"
     prepared_stmt stmt(
-        *conn.get(),
+        *conn,
         "update user_login_tab set logout_time = ? where id = ? and user_name = ? and logout_time = 0");
     stmt.bind_param(nowT, loginRowId, userName);
     stmt.execute();
-
-    cp_.release(conn);
     return true;
 }
 } // namespace login

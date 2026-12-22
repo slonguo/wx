@@ -2,8 +2,10 @@
 #define UTILS_CONN_POOL_HPP
 
 #include <mutex>
+#include <condition_variable>
 #include <deque>
 #include <set>
+#include <chrono>
 
 #include "apps/3rd/sql/mysqlplus.h"
 #include "apps/3rd/loguru.hpp"
@@ -15,12 +17,14 @@ namespace utils
 {
 using daotk::mysql::connect_options;
 using daotk::mysql::connection;
+using std::condition_variable;
 using std::deque;
 using std::make_shared;
 using std::mutex;
 using std::scoped_lock;
 using std::set;
 using std::shared_ptr;
+using std::unique_lock;
 
 using utils::DBConfig;
 struct ConnectionPoolFull : std::exception
@@ -48,6 +52,9 @@ struct PoolStats
 class ConnPool
 {
 public:
+    // how long get() waits for a free connection before giving up
+    static constexpr std::chrono::seconds kAcquireTimeout{2};
+
     ConnPool(){};
     ConnPool(const ConnPool &) = delete;
     ConnPool &operator=(ConnPool &) = delete;
@@ -78,10 +85,16 @@ public:
         return stats;
     }
 
+    // Blocks on a condition variable until a connection is returned or
+    // kAcquireTimeout expires; the old code threw ConnectionPoolFull the
+    // instant the pool drained, turning normal transient saturation into
+    // errors. On timeout it first tries to salvage connections whose
+    // borrower has vanished, then throws — the RPC handler wrappers turn
+    // that into Status::INTERNAL.
     shared_ptr<connection> get()
     {
-        scoped_lock lock(mutex_);
-        if (pool_.empty())
+        unique_lock<mutex> lock(mutex_);
+        if (!cv_.wait_for(lock, kAcquireTimeout, [this] { return !pool_.empty(); }))
         {
             for (auto it = borrowed_.begin(); it != borrowed_.end(); ++it)
             {
@@ -125,9 +138,12 @@ public:
 
     void release(shared_ptr<connection> c)
     {
-        scoped_lock lock(mutex_);
-        pool_.push_back(c);
-        borrowed_.erase(c);
+        {
+            scoped_lock lock(mutex_);
+            pool_.push_back(c);
+            borrowed_.erase(c);
+        }
+        cv_.notify_all();
     }
 
 private:
@@ -135,6 +151,35 @@ private:
     deque<shared_ptr<connection>> pool_;
     set<shared_ptr<connection>> borrowed_;
     mutex mutex_;
+    condition_variable cv_;
+};
+
+// RAII handle for a checked-out connection: releases it back to the pool at
+// scope exit, including when mysqlplus throws mid-method. A raw
+// get()/release() pair instead leaves the connection in borrowed_ forever on
+// any SQL error and permanently drains the pool.
+class ConnGuard
+{
+public:
+    explicit ConnGuard(ConnPool &pool) : pool_(pool), conn_(pool.get()) {}
+
+    ~ConnGuard()
+    {
+        if (conn_)
+        {
+            pool_.release(conn_);
+        }
+    }
+
+    ConnGuard(const ConnGuard &) = delete;
+    ConnGuard &operator=(const ConnGuard &) = delete;
+
+    connection *operator->() const { return conn_.get(); }
+    connection &operator*() const { return *conn_; }
+
+private:
+    ConnPool &pool_;
+    shared_ptr<connection> conn_;
 };
 
 } // namespace utils

@@ -77,7 +77,37 @@ public:
         options.preserve_proto_field_names = true;
     }
 
+    // The gRPC C++ sync service does not catch exceptions escaping a
+    // handler: a mysqlplus throw or a ConnectionPoolFull propagating out
+    // of the Dao meant std::terminate for the whole process. Each RPC body
+    // lives in the matching do* method; these wrappers convert any escape
+    // into Status::INTERNAL so one bad request fails itself, not the server.
     Status Register(ServerContext *ctx, const RegisterReq *req, RegisterResp *resp)
+    {
+        return rpcGuard("register", [&] { return doRegister(ctx, req, resp); });
+    }
+
+    Status Login(ServerContext *ctx, const LoginReq *req, ServerWriter<LoginResp> *writer)
+    {
+        return rpcGuard("login", [&] { return doLogin(ctx, req, writer); });
+    }
+
+    Status UpdateBasicInfo(ServerContext *ctx, const UpdateBasicInfoReq *req, UpdateBasicInfoResp *resp)
+    {
+        return rpcGuard("updateBasicInfo", [&] { return doUpdateBasicInfo(ctx, req, resp); });
+    }
+
+    Status Logout(ServerContext *ctx, const LogoutReq *req, LogoutResp *resp)
+    {
+        return rpcGuard("logout", [&] { return doLogout(ctx, req, resp); });
+    }
+
+    Status AdminOp(ServerContext *ctx, const AdminReq *req, AdminResp *resp)
+    {
+        return rpcGuard("adminOp", [&] { return doAdminOp(ctx, req, resp); });
+    }
+
+    Status doRegister(ServerContext *ctx, const RegisterReq *req, RegisterResp *resp)
     {
         string jsonP;
         MessageToJsonString(*req, &jsonP, options);
@@ -132,7 +162,7 @@ public:
         return Status::OK;
     }
 
-    Status Login(ServerContext *ctx, const LoginReq *req, ServerWriter<LoginResp> *writer)
+    Status doLogin(ServerContext *ctx, const LoginReq *req, ServerWriter<LoginResp> *writer)
     {
         string jsonP;
         MessageToJsonString(*req, &jsonP, options);
@@ -302,7 +332,7 @@ public:
         return Status::OK;
     }
 
-    Status UpdateBasicInfo(ServerContext *ctx, const UpdateBasicInfoReq *req, UpdateBasicInfoResp *resp)
+    Status doUpdateBasicInfo(ServerContext *ctx, const UpdateBasicInfoReq *req, UpdateBasicInfoResp *resp)
     {
         string jsonP;
         MessageToJsonString(*req, &jsonP, options);
@@ -330,7 +360,7 @@ public:
         return Status::OK;
     }
 
-    Status Logout(ServerContext *ctx, const LogoutReq *req, LogoutResp *resp)
+    Status doLogout(ServerContext *ctx, const LogoutReq *req, LogoutResp *resp)
     {
         string jsonP;
         MessageToJsonString(*req, &jsonP, options);
@@ -357,7 +387,7 @@ public:
         return Status::OK;
     }
 
-    Status AdminOp(ServerContext *ctx, const AdminReq *req, AdminResp *resp)
+    Status doAdminOp(ServerContext *ctx, const AdminReq *req, AdminResp *resp)
     {
         string jsonP;
         MessageToJsonString(*req, &jsonP, options);
@@ -373,6 +403,27 @@ public:
     }
 
 private:
+    template <typename Fn>
+    static Status rpcGuard(const char *op, Fn body)
+    {
+        try
+        {
+            return body();
+        }
+        catch (const std::exception &e)
+        {
+            // the detail stays in the log; DB internals are not echoed to
+            // the caller
+            LOG_F(ERROR, "%s rpc threw, converted to INTERNAL: %s", op, e.what());
+            return Status(StatusCode::INTERNAL, std::string("internal error during ") + op);
+        }
+        catch (...)
+        {
+            LOG_F(ERROR, "%s rpc threw an unknown exception, converted to INTERNAL", op);
+            return Status(StatusCode::INTERNAL, std::string("internal error during ") + op);
+        }
+    }
+
     google::protobuf::util::JsonPrintOptions options;
 };
 
