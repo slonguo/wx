@@ -43,8 +43,14 @@ inline std::string hex2bin(const std::string &s)
 	r.reserve(s.size() / 2);
 	for (size_t i = 0; i < s.size(); i += 2) {
 		// add by slonguo: add type conversion to resolve compiler complaint
-		char hi = lookup[int(s[i])];
-		char lo = lookup[int(s[i+1])];
+		// widened through unsigned char: `lookup` is indexed 0..255, but a
+		// signed char >= 0x80 produced a *negative* index (ASan:
+		// global-buffer-overflow). hex2bin runs on client-supplied tokens via
+		// utils::decode, so this was reachable from any RPC carrying a token.
+		const unsigned char hiC = static_cast<unsigned char>(s[i]);
+		const unsigned char loC = static_cast<unsigned char>(s[i + 1]);
+		char hi = lookup[hiC];
+		char lo = lookup[loC];
 		if (0x80 & (hi | lo))
 			throw std::runtime_error("Invalid hex data: " + s.substr(i, 6));
 		r.push_back((hi << 4) | lo);
@@ -58,9 +64,12 @@ inline std::string bin2hex(const std::string &s)
 	std::string r;
 	r.reserve(s.size() * 2);
 	for (size_t i = 0; i < s.size(); i++) {
-		char hi = s[i] >> 4;
-		char lo = s[i] & 0xf;
 		// add by slonguo: add type conversion to resolve compiler complaint
+		// as above: reading `lookup` with the signed, sign-extended nibble of
+		// a byte >= 0x80 ran off the end of the 17-entry table
+		const unsigned char byte = static_cast<unsigned char>(s[i]);
+		char hi = byte >> 4;
+		char lo = byte & 0xf;
 		r.push_back(lookup[int(hi)]);
 		r.push_back(lookup[int(lo)]);
 	}
