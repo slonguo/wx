@@ -67,38 +67,66 @@ public:
     }
 
 private:
+    // Parse a JSON request body of the kind the admin `mock` command
+    // produces. Dropping the status (what this used to do) turned a malformed
+    // payload into an all-default request that the server then rejected for
+    // reasons the client never showed the user.
+    template <typename Req>
+    bool parseRequest(const string &data, Req *req)
+    {
+        // JsonStringToMessage returns absl::Status in protobuf 36.x
+        const auto status = JsonStringToMessage(data, req, parseOp);
+        if (!status.ok())
+        {
+            cout << "\nbad request json, code:" << status.code() << " , msg:" << status.message() << endl;
+            return false;
+        }
+        return true;
+    }
+
+    // Serialize a response for printing. A message that will not serialize
+    // still has to be shown, so fall back to the debug string rather than
+    // printing nothing.
+    template <typename Resp>
+    string toJson(const Resp &resp)
+    {
+        string out;
+        if (!MessageToJsonString(resp, &out, printOp).ok())
+        {
+            out = resp.Utf8DebugString();
+        }
+        return out;
+    }
+
     void onRegister(string data)
     {
         RegisterReq req;
-        JsonStringToMessage(data, &req, parseOp);
+        if (!parseRequest(data, &req))
+        {
+            return;
+        }
         RegisterResp resp;
         ClientContext ctx;
         Status status = stub_->Register(&ctx, req, &resp);
-        string printJ;
-        MessageToJsonString(resp, &printJ, printOp);
         cout << "\ngrpc code:" << status.error_code() << " , msg:" << status.error_message() << endl;
-        cout << printJ << endl;
+        cout << toJson(resp) << endl;
     }
 
     void onLogin(string data)
     {
         LoginReq req;
-        auto status = JsonStringToMessage(data, &req, parseOp);
-        if(!status.ok()){
-            // JsonStringToMessage returns absl::Status in protobuf 36.x
-            cout << endl << "grpc status code:" << status.code() << ", msg:" << status.message() << endl;
+        if (!parseRequest(data, &req))
+        {
             return;
         }
-        
+
         ClientContext ctx;
         auto stream = stub_->Login(&ctx, req);
         while(1){
             LoginResp resp;
             if(stream->Read(&resp))
             {
-                string printJ;
-                MessageToJsonString(resp, &printJ, printOp);
-                cout << printJ << endl;                
+                cout << toJson(resp) << endl;                
                 auto header = resp.mutable_header();
                 if(header->code()!= RespCode::OK){
                     cout << "login error:[code:" << header->code() << " ][msg:" << header->message() << "]\n";
@@ -116,29 +144,31 @@ private:
     void onUpdate(string data)
     {
         UpdateBasicInfoReq req;
-        JsonStringToMessage(data, &req, parseOp);
+        if (!parseRequest(data, &req))
+        {
+            return;
+        }
 
         UpdateBasicInfoResp resp;
         ClientContext ctx;
         Status status = stub_->UpdateBasicInfo(&ctx, req, &resp);
-        string printJ;
-        MessageToJsonString(resp, &printJ, printOp);
         cout << "\ngrpc code:" << status.error_code() << " , msg:" << status.error_message() << endl;
-        cout << printJ << endl;
+        cout << toJson(resp) << endl;
     }
 
     void onLogout(string data)
     {
         LogoutReq req;
-        JsonStringToMessage(data, &req, parseOp);
+        if (!parseRequest(data, &req))
+        {
+            return;
+        }
 
         LogoutResp resp;
         ClientContext ctx;
         Status status = stub_->Logout(&ctx, req, &resp);
-        string printJ;
-        MessageToJsonString(resp, &printJ, printOp);
         cout << "\ngrpc code:" << status.error_code() << " , msg:" << status.error_message() << endl;
-        cout << printJ << endl;
+        cout << toJson(resp) << endl;
     }
 
 
