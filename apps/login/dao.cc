@@ -12,6 +12,7 @@ namespace login
 {
 using login::UserStatus;
 using utils::ConnGuard;
+using utils::TransactionGuard;
 
 bool Dao::Init(DBConfig dc)
 {
@@ -23,6 +24,11 @@ bool Dao::AddRegisterInfo(const RegisterReq *req)
     LOG_F(INFO, "start add register info");
     string passwd(req->header().token().substr(0, 32));
     ConnGuard conn(cp_);
+    // The three inserts below are one unit of work (docs/issues.md issue 5):
+    // user_secure_tab, user_basic_tab and user_register_tab either all
+    // appear or none do. A half-registered user is unrecoverable, because
+    // the unique keys on user_name/phone_number make every retry fail too.
+    TransactionGuard txn(*conn);
     uint64_t nowT = utils::NowSec();
 
     auto header = req->header();
@@ -30,23 +36,28 @@ bool Dao::AddRegisterInfo(const RegisterReq *req)
     string userName = header.user_name();
     string phoneNumber = req->phone_number();
 
-    // TODO(slonguo): transaction needed
-    // result check omitted
-
-    // begin transaction
     prepared_stmt s1(
         *conn,
         "insert into user_secure_tab set user_name = ?, phone_number = ?, passwd = ?, status = ?, ctime = ?, mtime = ?");
 
     s1.bind_param(userName, phoneNumber, passwd, int(US_Init), nowT, nowT);
-    s1.execute();
+    if (!s1.execute())
+    {
+        // txn rolls back on the way out; nothing is left half-written
+        LOG_F(ERROR, "insert into user_secure_tab failed for %s", userName.c_str());
+        return false;
+    }
     LOG_F(INFO, "secure info added");
 
     prepared_stmt s2(
         *conn,
         "insert into user_basic_tab set user_name = ?, ctime=?, mtime=?");
     s2.bind_param(userName, nowT, nowT);
-    s2.execute();
+    if (!s2.execute())
+    {
+        LOG_F(ERROR, "insert into user_basic_tab failed for %s", userName.c_str());
+        return false;
+    }
     LOG_F(INFO, "basic info added");
 
     prepared_stmt s3(
@@ -60,11 +71,17 @@ bool Dao::AddRegisterInfo(const RegisterReq *req)
         deviceInfo.device_name(),
         deviceInfo.device_id(),
         nowT);
-    s3.execute();
+    if (!s3.execute())
+    {
+        LOG_F(ERROR, "insert into user_register_tab failed for %s", userName.c_str());
+        return false;
+    }
 
     LOG_F(INFO, "register info added");
 
-    // end transaction
+    // all three rows are durable now, or the caller gets false and the
+    // rollback above has removed them
+    txn.commit();
     return true;
 }
 
@@ -153,7 +170,7 @@ bool Dao::GetUserLastLoginInfo(string userName, UserLoginInfo &uli)
 
     ConnGuard conn(cp_);
     auto res = conn->query(
-        "select system_type, device_type, channel_type, device_name, device_id, ip, login_time, logout_time from user_login_tab where user_name = \"%s\" order by login_time desc limit 1",
+        "select system_type, device_type, channel_type, device_name, device_id, ip, login_time, logout_time from user_login_tab where user_name = \"%s\" order by login_time desc, id desc limit 1",
         userName.c_str());
     if (!res.is_empty())
     {
@@ -172,8 +189,11 @@ bool Dao::UpdateUserBasicInfo(string userName, const BasicInfoItem &ubi)
         "update user_basic_tab set user_nick = ?, gender = ?, avatar = ?, signature = ?, mtime = ? where user_name = ? limit 1");
 
     s1.bind_param(ubi.user_nick(), ubi.gender(), ubi.avatar(), ubi.signature(), nowT, userName);
-    s1.execute();
-    return true;
+    // false means the statement itself failed. An update that matches no row
+    // (unknown user) is still a successful statement, so callers that need to
+    // tell the two apart check existence first - mysql_affected_rows() counts
+    // *changed* rows and would report 0 for a no-op rewrite of the same data.
+    return s1.execute();
 }
 
 bool Dao::AddLoginInfo(const LoginReq *req, uint64_t &loginRowId)
@@ -223,7 +243,8 @@ bool Dao::UpdateLogoutInfo(string userName, uint64_t loginRowId)
         *conn,
         "update user_login_tab set logout_time = ? where id = ? and user_name = ? and logout_time = 0");
     stmt.bind_param(nowT, loginRowId, userName);
-    stmt.execute();
-    return true;
+    // 0 rows affected is normal here (the row was already closed), but a
+    // statement that did not run at all must not be reported as success
+    return stmt.execute();
 }
 } // namespace login

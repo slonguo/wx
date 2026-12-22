@@ -891,6 +891,24 @@ namespace daotk {
 				return mysql_affected_rows(my_conn);
 			}
 
+			// Transactions. The C API has no mysql_begin: a transaction is
+			// started by switching autocommit off, so it has to be balanced -
+			// see utils::TransactionGuard in apps/utils/conn_pool.hpp, which
+			// restores autocommit before the connection is handed back to the
+			// pool (leaving it off would park every later request on this
+			// connection inside an open transaction).
+			bool set_autocommit(bool enable) const {
+				return mysql_autocommit(my_conn, enable ? 1 : 0) == 0;
+			}
+
+			bool commit() const {
+				return mysql_commit(my_conn) == 0;
+			}
+
+			bool rollback() const {
+				return mysql_rollback(my_conn) == 0;
+			}
+
 			unsigned int error_code() const {
 				return mysql_errno(my_conn);
 			}

@@ -141,6 +141,23 @@ cc_library(
     hdrs = ["utils/blocking_queue.hpp"],
 )
 
+# The connection pool. Split out of login_dao so the pool's bookkeeping can be
+# unit tested on its own (apps/tests/conn_pool_test.cc) without linking the
+# Dao, the protobufs or the config.
+cc_library(
+    name = "utils_conn_pool",
+    hdrs = [
+        "utils/conn_pool.hpp",
+        "utils/pool_stats.hpp",
+    ],
+    deps = [
+        ":3rd_loguru",
+        ":3rd_mysqlplus",
+        ":login_config",
+    ],
+    visibility = ["//visibility:public"],
+)
+
 # https://docs.bazel.build/versions/master/be/c-cpp.html#cc_library
 cc_library(
     name = "login_dao",
@@ -148,14 +165,13 @@ cc_library(
     hdrs = [
         "login/dao.hpp",
         "login/dao_iface.hpp",
-        "utils/conn_pool.hpp",
-        "utils/pool_stats.hpp",
         "utils/time.hpp",
     ],
     deps = [
         ":login_defs",
         ":login_config",
         ":utils_strings",
+        ":utils_conn_pool",
         # ":3rd_mysqlplus"
         "//apis:loginpb",
         ":3rd_json",
@@ -263,6 +279,20 @@ cc_test(
     srcs = ["tests/blocking_queue_test.cc"],
     deps = [
         ":utils_blocking_queue",
+        "//third_party:gtest",
+        "//third_party:gtest_main",
+    ],
+)
+
+# The pool's blocking acquire, timeout, salvage and RAII-release paths, driven
+# by a fake resource (utils::ResourcePool) because a real daotk connection
+# cannot be built without a database.
+cc_test(
+    name = "conn_pool_test",
+    timeout = "moderate",
+    srcs = ["tests/conn_pool_test.cc"],
+    deps = [
+        ":utils_conn_pool",
         "//third_party:gtest",
         "//third_party:gtest_main",
     ],

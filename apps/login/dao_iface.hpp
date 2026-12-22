@@ -36,15 +36,23 @@ class IDao
 public:
     virtual ~IDao() = default;
 
+    // Register the user across user_secure_tab / user_basic_tab /
+    // user_register_tab. The MySQL implementation does it in one transaction
+    // and reports false when any insert (or the commit) failed, leaving no
+    // rows behind; returning true means the user is fully registered.
     virtual bool AddRegisterInfo(const RegisterReq *req) = 0;
     virtual bool GetUserBasicInfo(string userName, UserBasicInfo &ubi) = 0;
     virtual bool GetUserSecureInfo(string userName, UserSecureInfo &usi) = 0;
     virtual bool GetUserSecureInfoByPhone(string phoneNumber, UserSecureInfo &usi) = 0;
     virtual bool GetUserLastLoginInfo(string userName, UserLoginInfo &uli) = 0;
+    // false means the statement itself failed. An update matching no row
+    // (unknown user) is not distinguishable from a successful no-op, which is
+    // why the service checks existence with GetUserBasicInfo first.
     virtual bool UpdateUserBasicInfo(string userName, const BasicInfoItem &ubi) = 0;
     // AddLoginInfo inserts the login row and reports its primary key in
     // loginRowId; UpdateLogoutInfo closes that exact row so a stale session
-    // can never stamp a later session's row.
+    // can never stamp a later session's row. Closing an already-closed row is
+    // not an error (idempotent), so false means the statement did not run.
     virtual bool AddLoginInfo(const LoginReq *req, uint64_t &loginRowId) = 0;
     virtual bool UpdateLogoutInfo(string userName, uint64_t loginRowId) = 0;
 
