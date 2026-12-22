@@ -167,7 +167,7 @@
 
 `proto` 做了版本的区分。
 
-配置的时候，将 `proto` 文件通过 `protoc` 工具链来生成(`build_proto.sh`)，并且将生成的代码文件一起上库，这样操作主要是考虑到协议变更不频繁，对应语言的代码也一目了然，方便编辑器跳转。
+配置的时候，`proto` 文件的 `C++` 代码由 `Bazel` 的 `genrule`（`apis/BUILD`）在构建时调用 `protoc` + `grpc_cpp_plugin` 从 `apis/protocol/**` 现生成，**不**随仓库上库。此前是生成后连同代码一起上库的，但 `protobuf` 26 起 `C++` gencode 要求与运行时版本严格一致（`login.pb.h` 里有 `#if PROTOBUF_VERSION != ...` 硬校验），而本项目链接的是系统 `libprotobuf`：签入的生成文件在滚动发行版上就是定时炸弹，CI 的 `archlinux:latest` 只要系统 `protobuf` 比生成代码用的 `protoc` 新就编译失败。现生成则保证 gencode 与运行时永远出自同一次安装，也不再需要“生成代码与 `.proto` 不脱节”的校验（不存在陈的生成代码）。
 
 `apps` 目录下，`utils` 和 `3rd` 为公用依赖，除了 `login`，其他的一些新增服务模块也可置于 `apps` 下。
 
@@ -179,16 +179,9 @@
 ├── README.md                         # 本文档
 ├── .bazelrc                          # 全局编译选项（clang、-std=c++23、mysql 头文件搜索路径）
 ├── MODULE.bazel                      # bazel 9 的 bzlmod 模块声明（bazel_dep rules_cc）
-├── apis                              # proto 协议和其生成文件目录
-│   ├── BUILD                         # apis 的 build 文件，供 apps 依赖
-│   ├── cpp                           # 以下是根据协议生成的 cpp 代码
-│   │   └── protocol
-│   │       └── v1
-│   │           ├── login.grpc.pb.cc
-│   │           ├── login.grpc.pb.h
-│   │           ├── login.pb.cc
-│   │           └── login.pb.h
-│   └── protocol                      # 协议目录，按版本分
+├── apis                              # proto 协议目录
+│   ├── BUILD                         # genrule 调系统 protoc 现生成 gencode + cc_library，供 apps 依赖
+│   └── protocol                      # 协议目录，按版本分（生成代码不上库，见上文“代码组织”）
 │       ├── v1                        # v1 为实验中用到的 proto
 │       │   └── login.proto
 │       └── v2                        # v2 加了 proto-gen-validate 和 grpc-gateway-swagger
@@ -239,7 +232,6 @@
 │   │   ├── strings.cc                #   常用字符串处理函数
 │   │   ├── strings.hpp
 │   │   └── time.hpp                  #   时间相关函数
-├── build_proto.sh                    # proto 文件处理脚本
 ├── confs                             # 配置
 │   ├── BUILD                         #    导出 server.json 等供测试当 data 依赖
 │   ├── docker-compose.yaml           #    服务的依赖组件，这里是 mysql
@@ -297,8 +289,9 @@
 * 告警：`.bazelrc` 默认打开 `-Wall -Wextra`，当前全仓库零告警；`make werror`
   （即 `--config=werror`）把告警升级为错误，CI 就是这么跑的
 * CI：`.github/workflows/ci.yml` 在 `archlinux` 容器里执行
-  `bazel build //... --config=werror`、`bazel test //...`、UBSan，
-  并校验已提交的 `apis/cpp/**` 与 `apis/protocol/**` 没有脱节（等价于 `make proto-check`）
+  `bazel build //... --config=werror`、`bazel test //...`、UBSan；protobuf/gRPC
+  生成代码由 genrule 用容器内的 `protoc`/`grpc_cpp_plugin` 现生成（见 `apis/BUILD`），
+  不存在“生成代码脱节”，也就不需要对应的校验步骤
 * 端到端冒烟（需要 mysql）：`docker compose -f confs/docker-compose.yaml up -d`
   起库并导入 `confs/login_db.sql`，然后 `make smoke`（即 `python3 tools/smoke_test.py`），
   它用真实的 `login-server`/`login-client`/`login-admin` 走一遍全流程，
@@ -332,10 +325,8 @@ MySQL 服务端: docker compose 跑 mysql:8（当前 tag 解析为 8.4.x）
 对编译做了个简单的 `Makefile` 包装（完整列表见 `Makefile`）：
 
 ```makefile
-proto:        ./build_proto.sh                       # 生成 protobuf/gRPC 代码
-proto-check:  生成后 git diff --exit-code apis/cpp    # 防已提交代码与 .proto 脱节（CI 用）
 build:        bazel build //apps:all
-all:          proto build
+all:          build
 test:         bazel test //...                        # 单测 + 集成测试，不需要数据库
 test-san:     bazel test //... --config=san           # UBSan
 test-asan:    ASan，只跑纯逻辑目标（见上文测试一节的原因说明）
@@ -348,11 +339,9 @@ all clean ...
 `C++23` 标准和 `clang` 工具链的选择等编译选项统一放在 `.bazelrc` 中（`build --cxxopt=-std=c++23`、
 `--repo_env=CC=clang`、`-Wall -Wextra`，以及 `san`/`asan`/`tsan`/`werror` 四个 `--config`），`Makefile` 保持干净。
 
-注意到由于上面提到的代码组织的模式，对 `proto` 文件需要本地编译（`build_proto.sh`），这就需要本地安装 `protoc` 和关联的 `grpc_cpp_plugin` 插件（`Arch` 系直接 `pacman -S protobuf grpc` 即可获得 `protoc` 和 `/usr/bin/grpc_cpp_plugin`）。如果需要协议字段检查或 `HTTP` 转 `gRPC` 或根据协议生成 `Swagger` 文档注释，需要另安装类似 `protoc-gen-validate` 和 `grpc-gateway` 生态相关的插件（这两个目前对 `Golang` 和 `Python` 支持较好，对 `C++` 支持不是很完善），另外 `proto` 的编译环境可以 `docker` 化。
+注意到 `proto` 生成代码由 `apis/BUILD` 的 `genrule` 在构建时调用 `protoc` 和 `/usr/bin/grpc_cpp_plugin` 现生成，所以本地必须安装 `protoc` 和关联的 `grpc_cpp_plugin` 插件（`Arch` 系直接 `pacman -S protobuf grpc` 即可获得）。如果需要协议字段检查或 `HTTP` 转 `gRPC` 或根据协议生成 `Swagger` 文档注释，需要另安装类似 `protoc-gen-validate` 和 `grpc-gateway` 生态相关的插件（这两个目前对 `Golang` 和 `Python` 支持较好，对 `C++` 支持不是很完善）；届时把 `genrule` 里的 `protoc` 命令行扩上对应插件即可，`proto` 的编译环境也可以 `docker` 化。
 
-本实验中由于已上传了相关的 `proto` 生成文件，所以不需依赖 `protoc` 链，直接 `make build` 即可。
-
-注意 `make clean` 会删除已提交的 `apis/cpp/protocol/v1/*` 生成代码，执行 `make proto` 重新生成即可恢复。
+直接 `make build` 即可，无需先生成 `proto`；但系统 `protobuf`/`grpc` 包升级后建议 `bazel clean` 再编（`genrule` 不把系统包版本当输入，不清理的话旧 gencode 会被继续复用，撞上前面说的运行时版本硬校验）。
 
 ### 三方依赖
 
@@ -484,7 +473,7 @@ cmds={login,register,update,logout}, use admin tool to generate JSON data.
 * `Bazel` 9 已彻底移除 `WORKSPACE` 与原生 `cc_*` 规则：迁移到 `MODULE.bazel`（bzlmod），且所有 `BUILD` 需要显式 `load("@rules_cc//cc:defs.bzl", "cc_library", "cc_binary")`；
 * `cc_library` 的 `copts` 不向依赖方传递、`includes` 又不接受绝对路径，而 `mysqlplus.h` 用尖括号引用 `mysql.h`：在 `.bazelrc` 全局加 `--cxxopt=-isystem` `--cxxopt=/usr/include/mysql` 解决（对应上面 `Mac` 下 `mysqlclient` 头文件路径问题的 `Linux` 方案）；
 * `MariaDB Connector/C`（`mariadb-libs`）不支持 `MySQL` 8 默认的 `caching_sha2_password` 认证插件，服务端需退回 `mysql_native_password`。且当前本地 `mysql:8` 镜像已解析为 8.4.x，其中 `--default-authentication-plugin` 选项已被移除（替代项是 `--authentication-policy`），而 `mysql_native_password` 插件在 8.4 默认禁用（`--mysql-native-password` 默认 `OFF`）—— 直接设 `--authentication-policy=mysql_native_password` 会报 `Option --authentication-policy is set to an invalid value` 导致 `mysqld` 启动失败（崩溃循环还会把数据卷留成半初始化状态，需 `docker compose down -v` 重建）。`docker-compose.yaml` 最终写法：`command: --mysql-native-password=ON --authentication-policy=mysql_native_password`；
-* `Arch` 上 `grpc_cpp_plugin` 位于 `/usr/bin/grpc_cpp_plugin`（`build_proto.sh` 已相应更新）；
+* `Arch` 上 `grpc_cpp_plugin` 位于 `/usr/bin/grpc_cpp_plugin`（`apis/BUILD` 的 `genrule` 引用的是这个路径）；
 * `Arch` 的 `libgrpc++.so` 把 `absl` 静态链入自身，但生成代码（`.pb.cc`/`.grpc.pb.cc` 的内联模板）直接引用 `absl::*`/`utf8_range` 符号，链接期出现大量未定义引用：`third_party/BUILD` 的 `linkopts` 由 `pkg-config --libs protobuf grpc++ grpc` 生成完整闭包；
 * 旧的 `apis/cpp` 生成文件会被 `protobuf` 36 的运行时版本校验拒绝，且引用 `gRPC` 1.27 的内部头 `grpcpp/impl/codegen/*`，必须用当前工具链 `make proto` 重新生成并入库；
 * `protobuf` 36：`JsonPrintOptions::always_print_primitive_fields` 更名为 `always_print_fields_with_no_presence`；`JsonStringToMessage` 改为返回 `absl::Status`（用 `code()`/`message()`，不再是 `error_code()`/`error_message()`，注意与 `grpc::Status` 区分）；

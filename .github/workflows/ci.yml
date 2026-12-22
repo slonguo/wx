@@ -40,14 +40,7 @@ jobs:
       - name: Test under UBSan
         run: bazel test //... --config=san --test_output=errors
 
-      # Nothing else keeps the checked-in generated sources in step with the
-      # .proto files: the build consumes apis/cpp/**, not apis/protocol/**,
-      # so a proto edit without a regeneration would go unnoticed.
-      - name: Generated protobuf/gRPC sources are up to date
-        run: |
-          ./build_proto.sh
-          if ! git diff --exit-code -- apis/cpp; then
-            echo "::error::apis/cpp does not match apis/protocol - run ./build_proto.sh and commit the result"
-            git diff --stat -- apis/cpp
-            exit 1
-          fi
+      # No "generated sources are up to date" check: the protobuf/gRPC
+      # gencode is produced by Bazel genrules from apis/protocol/** with the
+      # container's own protoc (see apis/BUILD), so it can neither drift from
+      # the .proto files nor from the installed libprotobuf.
