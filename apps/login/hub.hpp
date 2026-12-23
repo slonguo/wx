@@ -24,6 +24,10 @@ using std::unordered_map;
 struct HubStats
 {
     size_t streamCount;
+    // data messages discarded by the per-stream queue caps (see
+    // StreamItem::AddMsgItem) - non-zero means some client is not
+    // reading fast enough and the bound absorbed a flood
+    size_t droppedMsgs;
 };
 
 // Hub is a singleton

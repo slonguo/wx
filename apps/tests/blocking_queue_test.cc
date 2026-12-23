@@ -197,3 +197,116 @@ TEST(BlockingQueueTest, ConsumerThreadDoesNotSpinWhileWaiting)
     EXPECT_LE(rounds.load(), 30);
     EXPECT_GE(rounds.load(), 3);
 }
+
+TEST(BlockingQueueTest, UnboundedIsTheDefault)
+{
+    // the historical behaviour: a default-constructed queue never refuses
+    BlockingQueue<int> q;
+    for (int i = 0; i < 10000; ++i)
+    {
+        ASSERT_TRUE(q.push(i));
+    }
+    EXPECT_EQ(10000u, q.size());
+    EXPECT_EQ(0u, q.dropped());
+}
+
+TEST(BlockingQueueTest, CapacityDiscardsTheNewestItem)
+{
+    // docs/issues.md (BlockingQueue todo): a client that stops reading must
+    // not grow its queue forever. Newest-out keeps everything queued so
+    // far - oldest-out would evict session-control messages.
+    BlockingQueue<int> q(3);
+    ASSERT_TRUE(q.push(1));
+    ASSERT_TRUE(q.push(2));
+    ASSERT_TRUE(q.push(3));
+    EXPECT_FALSE(q.push(4));
+    EXPECT_FALSE(q.push(5));
+
+    EXPECT_EQ(3u, q.size());
+    EXPECT_EQ(2u, q.dropped());
+    for (int expected : {1, 2, 3})
+    {
+        int got = 0;
+        ASSERT_TRUE(q.pop_for(got, milliseconds(10)));
+        EXPECT_EQ(expected, got);
+    }
+}
+
+TEST(BlockingQueueTest, ForcedPushIgnoresTheCap)
+{
+    // the few session-control messages (LoginSucceed/KickedOut/Logout)
+    // must land even when the data flood filled the queue
+    BlockingQueue<int> q(1);
+    ASSERT_TRUE(q.push(1));
+    EXPECT_FALSE(q.push(2));
+    q.push_forced(3);
+
+    EXPECT_EQ(2u, q.size());
+    int got = 0;
+    ASSERT_TRUE(q.pop_for(got, milliseconds(10)));
+    EXPECT_EQ(1, got);
+    ASSERT_TRUE(q.pop_for(got, milliseconds(10)));
+    EXPECT_EQ(3, got);
+}
+
+TEST(BlockingQueueTest, ShutdownWakesABlockedPopFor)
+{
+    // a session's consumer must not have to sit out its timeout after the
+    // queue is closed
+    BlockingQueue<int> q;
+    std::atomic<bool> returned{false};
+    std::thread consumer([&] {
+        int ignored = 0;
+        // a timeout far longer than the test: only shutdown can end this
+        returned = !q.pop_for(ignored, milliseconds(30000));
+    });
+
+    std::this_thread::sleep_for(milliseconds(50));
+    const auto start = std::chrono::steady_clock::now();
+    q.shutdown();
+    consumer.join();
+    const auto elapsed = std::chrono::duration_cast<milliseconds>(std::chrono::steady_clock::now() - start);
+
+    EXPECT_TRUE(returned.load());
+    EXPECT_LT(elapsed, milliseconds(1000)) << "shutdown did not wake the waiter";
+}
+
+TEST(BlockingQueueTest, ShutdownWakesABlockedPop)
+{
+    BlockingQueue<int> q;
+    std::atomic<bool> returned{false};
+    std::thread consumer([&] {
+        int ignored = 0;
+        q.pop(ignored); // would block forever without the shutdown flag
+        returned = true;
+    });
+
+    std::this_thread::sleep_for(milliseconds(50));
+    q.shutdown();
+    consumer.join();
+    EXPECT_TRUE(returned.load());
+}
+
+TEST(BlockingQueueTest, AfterShutdownPopsReturnFalseAndPushesAreRefused)
+{
+    BlockingQueue<int> q;
+    q.push(1);
+    q.shutdown();
+
+    EXPECT_TRUE(q.is_shutdown());
+    EXPECT_EQ(0u, q.size()); // the backlog is released, not drained
+
+    int got = 12345;
+    EXPECT_FALSE(q.pop_for(got, milliseconds(10)));
+    EXPECT_EQ(12345, got); // untouched
+    q.pop(got);            // returns without touching val
+    EXPECT_EQ(12345, got);
+
+    EXPECT_FALSE(q.push(2));          // the consumer is gone
+    q.push_forced(3);                 // even control has nowhere to go
+    EXPECT_EQ(0u, q.size());
+
+    // shutdown is idempotent
+    q.shutdown();
+    EXPECT_TRUE(q.is_shutdown());
+}

@@ -610,6 +610,49 @@ TEST_F(LoginServiceTest, ConcurrentLoginsOfOneUserInstallExactlyOneSession)
     EXPECT_EQ(kRacers, dao_->callCount("AddLoginInfo"));
 }
 
+TEST_F(LoginServiceTest, AFloodedStreamIsStillKickable)
+{
+    // docs/issues.md (BlockingQueue todo): a client that stops reading
+    // used to grow its queue without limit - every broadcast since then
+    // piled on. The queue is capped now (StreamItem::kMaxQueueSize) and
+    // discards the newest data item; session-control messages bypass the
+    // cap, because a swallowed MT_KickedOut is a session that never ends.
+    Config::Instance().SetKickMode(KM_KickOld);
+    registerUser("alex", "15512345678");
+    auto &victim = login(makeLoginReq("alex"));
+    LoginResp hello;
+    ASSERT_TRUE(victim.Read(hello)); // drain the handshake
+
+    // the client never reads again: the handler parks in Write once the
+    // transport window closes, and the queue starts absorbing everything
+    const int kFlood = 3000; // > cap; a live-but-unreading client's transport
+                             // still absorbs these client-side, so the cap
+                             // itself is pinned deterministically in hub_test
+    for (int i = 0; i < kFlood; ++i)
+    {
+        auto broadcast = call<AdminReq, AdminResp>(
+            [this](grpc::ClientContext *ctx, const AdminReq &req, AdminResp *out) {
+                return stub_->AdminOp(ctx, req, out);
+            },
+            makeAdminReq("broadcast", "flood " + std::to_string(i)));
+        ASSERT_EQ(RespCode::OK, codeOf(broadcast)) << "at broadcast " << i;
+    }
+
+    // the kick still has to get through the backlog it queued behind
+    auto &heir = login(makeLoginReq("alex", ST_PC));
+    LoginResp heirHello;
+    ASSERT_TRUE(heir.Read(heirHello));
+    EXPECT_EQ(uint32_t(MT_LoginSucceed), heirHello.messages(0).msg_type());
+
+    LoginResp kicked;
+    ASSERT_TRUE(victim.ReadType(MT_KickedOut, kicked))
+        << "a data flood ate the kick";
+    EXPECT_TRUE(victim.Finish().ok());
+
+    EXPECT_TRUE(waitUntil([this] { return streamCount() == 1; }));
+    EXPECT_EQ(1u, dao_->openLoginRows("alex").size()) << "the heir's row must be the only open one";
+}
+
 TEST_F(LoginServiceTest, AVanishedClientIsReapedWithoutALogout)
 {
     // docs/issues.md issue 3: a client that dies without calling Logout used

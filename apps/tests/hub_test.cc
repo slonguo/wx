@@ -256,3 +256,58 @@ TEST(StreamItemTest, ManyProducersAreAllDelivered)
     }
     EXPECT_EQ(size_t(kThreads * kPerThread), unique.size());
 }
+
+TEST(HubTest, QueueIsBoundedAndControlMessagesBypassTheCap)
+{
+    // docs/issues.md (BlockingQueue todo): a client that stops reading must
+    // not grow its queue forever. Data messages fill it to the cap and the
+    // newest is discarded; a session-control message still lands when full,
+    // because a lost MT_KickedOut is a session that never ends.
+    Hub hub;
+    auto stream = make_shared<StreamItem>("slowpoke", 1);
+    hub.AddUser("slowpoke", stream);
+
+    const size_t pushed = StreamItem::kMaxQueueSize + 500;
+    for (size_t i = 0; i < pushed; ++i)
+    {
+        hub.AddMsg("slowpoke", msg(MT_Broadcast, "flood " + std::to_string(i)));
+    }
+    EXPECT_EQ(StreamItem::kMaxQueueSize, stream->Size()) << "the queue grew past its cap";
+    EXPECT_EQ(500u, stream->Dropped());
+    EXPECT_EQ(500u, hub.GetHubStats().droppedMsgs);
+
+    // the queue is full, and yet...
+    stream->AddControlMsgItem(msg(MT_KickedOut, "kicked through the cap"));
+
+    // ...nothing was evicted to make room: the backlog drains oldest-first,
+    // intact from the very first item, and the kick waits at the end of it
+    const auto items = drain(*stream, StreamItem::kMaxQueueSize);
+    ASSERT_EQ(StreamItem::kMaxQueueSize, items.size());
+    EXPECT_EQ("flood 0", items.front()->content);
+    EXPECT_EQ("flood " + std::to_string(StreamItem::kMaxQueueSize - 1), items.back()->content);
+
+    shared_ptr<MsgItem> tail;
+    ASSERT_TRUE(stream->GetMsgItem(tail, milliseconds(100)));
+    EXPECT_EQ(MT_KickedOut, tail->type);
+    EXPECT_EQ("kicked through the cap", tail->content);
+}
+
+TEST(HubTest, ShutdownReleasesBacklogAndRefusesLatePushes)
+{
+    // the handler's endSession closes its queue: the backlog it will never
+    // read is freed, and pushes racing the session's death are dropped
+    StreamItem stream("gone", 1);
+    stream.AddMsgItem(msg(MT_Broadcast, "too late"));
+    stream.AddMsgItem(msg(MT_Broadcast, "too late"));
+    EXPECT_EQ(2u, stream.Size());
+
+    stream.Shutdown();
+
+    EXPECT_EQ(0u, stream.Size());
+    EXPECT_FALSE(stream.AddMsgItem(msg(MT_Broadcast, "after")));
+    EXPECT_EQ(0u, stream.Dropped()) << "closed is not full: refused-after-shutdown is not a drop";
+    stream.AddControlMsgItem(msg(MT_KickedOut, "after")); // nowhere to go, no crash
+
+    shared_ptr<MsgItem> got;
+    EXPECT_FALSE(stream.GetMsgItem(got, milliseconds(20)));
+}

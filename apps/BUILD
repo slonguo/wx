@@ -71,6 +71,7 @@ cc_library(
     srcs = ["login/hub.cc"],
     hdrs = ["login/hub.hpp", "login/stream.hpp"],
     deps = [
+        ":3rd_loguru",
         ":login_defs",
         ":utils_blocking_queue",
     ],

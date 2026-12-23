@@ -278,13 +278,14 @@ Status LoginServiceImpl::doLogin(ServerContext *ctx, const LoginReq *req, Server
 
         string deviceS = jsonForLog(deviceInfo);
         LOG_F(INFO, "kickout resp msg for %s:\n%s", userName.c_str(), deviceS.c_str());
-        oldStream->AddMsgItem(make_shared<MsgItem>(MsgType::MT_KickedOut, deviceS));
+        oldStream->AddControlMsgItem(make_shared<MsgItem>(MsgType::MT_KickedOut, deviceS));
     }
 
     // for new stream, send user basic info. Posted directly to our own
-    // stream (which we hold), not by name through the hub.
+    // stream (which we hold), not by name through the hub. A control
+    // message: it must survive even a queue that filled before this login.
     shared_ptr<MsgItem> pBasic = make_shared<MsgItem>(MsgType::MT_LoginSucceed, json(ubi).dump(4));
-    userStream->AddMsgItem(pBasic);
+    userStream->AddControlMsgItem(pBasic);
 
     // End of the critical section: the session is published and greeted.
     // The push loop below runs for the session's whole lifetime and must
@@ -309,6 +310,9 @@ Status LoginServiceImpl::doLogin(ServerContext *ctx, const LoginReq *req, Server
                   userName.c_str(), static_cast<unsigned long long>(userStream->SessionId()));
         }
         hub_.DelUserIf(userName, userStream);
+        // this handler is never coming back to the queue: release the
+        // backlog nobody will read and refuse late AddMsg/Broadcast pushes
+        userStream->Shutdown();
     };
 
     while (1)
@@ -465,8 +469,9 @@ Status LoginServiceImpl::doLogout([[maybe_unused]] ServerContext *ctx, const Log
     shared_ptr<StreamItem> stream = hub_.GetUser(userName);
     if (stream != nullptr)
     {
-        // post to the resolved stream itself, not by name through the hub
-        stream->AddMsgItem(make_shared<MsgItem>(MsgType::MT_Logout, "user logout request"));
+        // post to the resolved stream itself, not by name through the hub;
+        // control message: a data flood must not be able to eat the logout
+        stream->AddControlMsgItem(make_shared<MsgItem>(MsgType::MT_Logout, "user logout request"));
         hub_.DelUserIf(userName, stream);
     }
 
