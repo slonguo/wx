@@ -88,6 +88,19 @@ int main(int argc, char **argv)
         return -1;
     }
 
+    // close login rows an earlier crash left open (docs/issues.md issue 4);
+    // best effort - a failed reconcile must not keep the server down
+    uint64_t closedRows = 0;
+    if (!Dao::Instance().ReconcileOrphanedLogins(closedRows))
+    {
+        LOG_F(WARNING, "startup reconcile failed; orphaned login rows stay open");
+    }
+    else if (closedRows > 0)
+    {
+        LOG_F(INFO, "startup reconcile closed %llu orphaned login row(s)",
+              static_cast<unsigned long long>(closedRows));
+    }
+
     // auth: tokens and request signatures are HMACed with this secret
     // (docs/issues.md issue 1)
     auto authConf = Config::Instance().GetAuth();

@@ -37,7 +37,12 @@ using std::chrono::milliseconds;
 //     alphanumeric, phone numbers digits), because that is what keeps the
 //     real Dao's formatted SQL safe;
 //   * the password is still lifted out of the first 32 chars of the register
-//     token, which is what Dao::AddRegisterInfo does today.
+//     token, which is what Dao::AddRegisterInfo does today;
+//   * AddRegisterInfo fills three tables and a staged failure (failRegisterAt)
+//     rolls back what the earlier stages wrote - the real Dao does this with
+//     a transaction, a fake that left half a user behind would misrepresent
+//     it;
+//   * ReconcileOrphanedLogins closes still-open rows the way startup does.
 //
 // The `fail*` / `throwOnCalls` knobs make the failure paths reachable without
 // killing a real database. All state is mutex-guarded: service handler
@@ -65,10 +70,6 @@ public:
         std::lock_guard<std::mutex> g(mutex_);
         maybeThrow("AddRegisterInfo");
         ++calls_["AddRegisterInfo"];
-        if (failAddRegisterInfo_)
-        {
-            return false;
-        }
 
         const string userName = req->header().user_name();
         // same source as the MySQL Dao: the register token field carries
@@ -76,6 +77,10 @@ public:
         // from the user name so assertions stay deterministic.
         const string clientHash = req->header().token().substr(0, 32);
 
+        if (failRegisterAt_ == 1) // user_secure_tab
+        {
+            return false;
+        }
         UserSecureInfo usi;
         usi.userName = userName;
         usi.phoneNumber = req->phone_number();
@@ -84,6 +89,11 @@ public:
         usi.status = US_Init;
         secure_[userName] = usi;
 
+        if (failRegisterAt_ == 2) // user_basic_tab; undo stage 1
+        {
+            secure_.erase(userName);
+            return false;
+        }
         UserBasicInfo ubi;
         ubi.userName = userName;
         ubi.userNick = "nick-" + userName;
@@ -91,6 +101,14 @@ public:
         ubi.avatar = "avatar-" + userName;
         ubi.signature = "";
         basic_[userName] = ubi;
+
+        if (failRegisterAt_ == 3) // user_register_tab; undo stages 1+2
+        {
+            secure_.erase(userName);
+            basic_.erase(userName);
+            return false;
+        }
+        registerInfo_[userName] = req->device_info().device_name();
         return true;
     }
 
@@ -265,6 +283,27 @@ public:
         return true;
     }
 
+    bool ReconcileOrphanedLogins(uint64_t &closedRows) override
+    {
+        std::lock_guard<std::mutex> g(mutex_);
+        maybeThrow("ReconcileOrphanedLogins");
+        ++calls_["ReconcileOrphanedLogins"];
+        if (failReconcile_)
+        {
+            return false;
+        }
+        closedRows = 0;
+        for (auto &row : rows_)
+        {
+            if (row.logoutTime == 0) // no session is alive: the row is a corpse
+            {
+                row.logoutTime = 1; // "now"
+                ++closedRows;
+            }
+        }
+        return true;
+    }
+
     utils::PoolStats GetDaoStats() override
     {
         // there is no real pool behind the fake: report one always-available
@@ -276,7 +315,19 @@ public:
     void setFailAddRegisterInfo(bool v)
     {
         std::lock_guard<std::mutex> g(mutex_);
-        failAddRegisterInfo_ = v;
+        failRegisterAt_ = v ? 1 : 0; // any stage fails == fails outright
+    }
+    // 0 = none; 1 secure, 2 basic, 3 register (mirrors the real Dao's three
+    // inserts, which a TransactionGuard undoes together)
+    void failRegisterAt(int table)
+    {
+        std::lock_guard<std::mutex> g(mutex_);
+        failRegisterAt_ = table;
+    }
+    void setFailReconcileOrphaned(bool v)
+    {
+        std::lock_guard<std::mutex> g(mutex_);
+        failReconcile_ = v;
     }
     void setFailAddLoginInfo(bool v)
     {
@@ -352,6 +403,18 @@ public:
         return out;
     }
 
+    // the user_register_tab row (device info), keyed by user name
+    std::optional<string> registerInfoOf(const string &userName)
+    {
+        std::lock_guard<std::mutex> g(mutex_);
+        auto it = registerInfo_.find(userName);
+        if (it == registerInfo_.end())
+        {
+            return std::nullopt;
+        }
+        return it->second;
+    }
+
     // rows for `userName` that were never closed (leaked login rows)
     vector<LoginRow> openLoginRows(const string &userName)
     {
@@ -393,10 +456,12 @@ private:
     mutable std::mutex mutex_;
     std::unordered_map<string, UserSecureInfo> secure_;
     std::unordered_map<string, UserBasicInfo> basic_;
+    std::unordered_map<string, string> registerInfo_; // user -> device name
     vector<LoginRow> rows_;
     std::unordered_map<string, int> calls_;
     uint64_t nextRowId_ = 1;
-    bool failAddRegisterInfo_ = false;
+    int failRegisterAt_ = 0; // 1 secure, 2 basic, 3 register
+    bool failReconcile_ = false;
     bool failAddLoginInfo_ = false;
     bool failGetUserLastLoginInfo_ = false;
     bool failUpdateUserBasicInfo_ = false;

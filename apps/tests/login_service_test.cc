@@ -906,6 +906,50 @@ TEST_F(LoginServiceTest, AdminOpRejectsAStaleStamp)
     EXPECT_EQ(RespCode::OK, codeOf(fresh));
 }
 
+TEST_F(LoginServiceTest, RegisterFailureAtAnyTableLeavesNoHalfUser)
+{
+    // the real Dao commits the three register inserts in one transaction;
+    // whichever stage fails, no half-registered user may survive to be
+    // half-logged-in later (docs/issues.md leftover)
+    for (int table = 1; table <= 3; ++table)
+    {
+        const string user = "halfuser" + std::to_string(table);
+        dao_->failRegisterAt(table);
+        auto resp = call<RegisterReq, RegisterResp>(
+            [this](grpc::ClientContext *ctx, const RegisterReq &req, RegisterResp *out) {
+                return stub_->Register(ctx, req, out);
+            },
+            makeRegisterReq(user, "1551234567" + std::to_string(table)));
+        dao_->failRegisterAt(0);
+
+        EXPECT_EQ(RespCode::Internal_DB_Error, codeOf(resp)) << "failing table " << table;
+        EXPECT_FALSE(dao_->secureOf(user).has_value()) << "secure row for table " << table;
+        EXPECT_FALSE(dao_->basicOf(user).has_value()) << "basic row for table " << table;
+        EXPECT_FALSE(dao_->registerInfoOf(user).has_value()) << "register row for table " << table;
+    }
+}
+
+TEST_F(LoginServiceTest, StartupReconcileClosesOrphanedLoginRows)
+{
+    // the crash shape: a session that opened its login row and died before
+    // any logout - startup reconciliation must close what no session owns
+    registerUser("alex", "15512345678");
+    auto &stream = login(makeLoginReq("alex"));
+    LoginResp first;
+    ASSERT_TRUE(stream.Read(first));
+    ASSERT_EQ(1u, dao_->openLoginRows("alex").size());
+
+    uint64_t closed = 99;
+    ASSERT_TRUE(dao_->ReconcileOrphanedLogins(closed));
+    EXPECT_EQ(1u, closed);
+    EXPECT_TRUE(dao_->openLoginRows("alex").empty());
+
+    // idempotent: a second pass finds nothing and changes nothing
+    uint64_t again = 99;
+    ASSERT_TRUE(dao_->ReconcileOrphanedLogins(again));
+    EXPECT_EQ(0u, again);
+}
+
 TEST_F(LoginServiceTest, AdminOpRejectsUnknownCommands)
 {
     auto resp = call<AdminReq, AdminResp>(

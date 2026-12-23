@@ -56,6 +56,15 @@ public:
     virtual bool AddLoginInfo(const LoginReq *req, uint64_t &loginRowId) = 0;
     virtual bool UpdateLogoutInfo(string userName, uint64_t loginRowId) = 0;
 
+    // Startup reconciliation (the crash-consistency leftover noted under
+    // docs/issues.md issue 4): a process that died between AddLoginInfo and
+    // the session's end leaves logout_time = 0 rows behind forever. At
+    // startup no session is alive yet, so every open row is by definition
+    // orphaned and gets closed with "now". Reports false when the update
+    // did not run; closedRows counts what it changed. Best effort - the
+    // server starts regardless.
+    virtual bool ReconcileOrphanedLogins(uint64_t &closedRows) = 0;
+
     // Connection pool picture for the `inspect` admin command. Doubles have
     // no pool, so the default is an empty one rather than pure virtual.
     virtual utils::PoolStats GetDaoStats()

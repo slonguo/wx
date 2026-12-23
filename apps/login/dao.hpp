@@ -64,6 +64,8 @@ public:
     // can never stamp a later session's row.
     bool AddLoginInfo(const LoginReq *req, uint64_t &loginRowId) override;
     bool UpdateLogoutInfo(string userName, uint64_t loginRowId) override;
+    // close login rows an earlier crash left open; see IDao for contract
+    bool ReconcileOrphanedLogins(uint64_t &closedRows) override;
 
 private:
     Dao() {}

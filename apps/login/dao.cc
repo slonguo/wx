@@ -253,4 +253,24 @@ bool Dao::UpdateLogoutInfo(string userName, uint64_t loginRowId)
     // statement that did not run at all must not be reported as success
     return stmt.execute();
 }
+
+bool Dao::ReconcileOrphanedLogins(uint64_t &closedRows)
+{
+    ConnGuard conn(cp_);
+    uint64_t nowT = utils::NowSec();
+    // runs once at startup, before the server accepts a single RPC: with no
+    // session alive, any logout_time = 0 row was left by an earlier process
+    // (crash between AddLoginInfo and the session's end - docs/issues.md
+    // issue 4). Close them with "now" rather than leaving rows forever open
+    prepared_stmt stmt(
+        *conn,
+        "update user_login_tab set logout_time = ? where logout_time = 0");
+    stmt.bind_param(nowT);
+    if (!stmt.execute())
+    {
+        return false;
+    }
+    closedRows = conn->affected_rows();
+    return true;
+}
 } // namespace login
