@@ -64,13 +64,16 @@ public:
     // secret (the mock tooling). The user name stays *inside the payload*
     // too: without it the token would be a bearer credential - a stolen
     // token for bob would validate under alex's header just as well.
+    // The payload is "name|sysType|issuedAtMs": delimited so ValidToken can
+    // read the issue time back out - a token whose age nobody computes is
+    // a permanent credential, no matter what the TTL says.
     string genToken(string name, int sysType, uint64_t stampMillisec = 0)
     {
         if (stampMillisec == 0)
         {
             stampMillisec = utils::NowMilliSec();
         }
-        string src = name + to_string(sysType) + to_string(stampMillisec);
+        string src = name + "|" + to_string(sysType) + "|" + to_string(stampMillisec);
         return genSession(src, secret_);
     }
 
@@ -98,13 +101,21 @@ public:
         return utils::constantTimeEquals(Sign(fields), sign);
     }
 
-    // token + freshness + ownership for a request header: the mac must
-    // verify against the server secret, the payload must start with the
-    // claimed user name (the token belongs to whom it was issued to), and
-    // the request stamp (bound to the token by the request sign, so it
-    // cannot be swapped) must be inside the token's time-to-live. |diff|
-    // tolerates modest clock skew between same-host processes, which is
-    // this POC's deployment.
+    // token + ownership + expiry + freshness for a request header. Four
+    // checks, and the last two are **different** clocks:
+    //   - the mac must verify against the server secret;
+    //   - the payload must be "<userName>|..." (the token belongs to whom it
+    //     was issued to; the separator stops "alex" from riding a token
+    //     issued for "alex2");
+    //   - **the token's own age**: the issue time embedded in the payload at
+    //     mint time must be inside the TTL. Without this the token never
+    //     expires - the header stamp is caller-chosen, and logout/update
+    //     carry no request sign, so a stolen token replayed with
+    //     stamp=now would be valid forever (docs/issues.md issue 1 review);
+    //   - the request stamp inside the TTL (replay of stale requests; the
+    //     login path also binds it to the sign).
+    // |diff| on both tolerates modest clock skew between same-host
+    // processes, which is this POC's deployment.
     bool ValidToken(const string &token, const string &userName, uint64_t stampSec,
                     string *payload = nullptr) const
     {
@@ -113,7 +124,7 @@ public:
         {
             return false;
         }
-        if (dest.rfind(userName, 0) != 0)
+        if (dest.rfind(userName + "|", 0) != 0)
         {
             return false;
         }
@@ -122,6 +133,26 @@ public:
         if (diff > ttlSec_)
         {
             return false;
+        }
+        const size_t sep = dest.rfind('|');
+        if (sep == string::npos)
+        {
+            return false; // not a payload this server minted
+        }
+        uint64_t issuedMs = 0;
+        try
+        {
+            issuedMs = std::stoull(dest.substr(sep + 1));
+        }
+        catch (const std::exception &)
+        {
+            return false;
+        }
+        const uint64_t issuedSec = issuedMs / 1000;
+        const uint64_t age = now > issuedSec ? now - issuedSec : issuedSec - now;
+        if (age > ttlSec_)
+        {
+            return false; // the token itself has outlived its TTL
         }
         if (payload != nullptr)
         {

@@ -160,7 +160,7 @@ TEST(SessionTest, TokenRoundTripsThroughDecodeSession)
     string dest;
     ASSERT_TRUE(BasicSession::Instance().decodeSession(
         token, BasicSession::Instance().Secret(), dest));
-    EXPECT_EQ("alex" + std::to_string(int(ST_Android)) + std::to_string(stamp), dest);
+    EXPECT_EQ("alex|" + std::to_string(int(ST_Android)) + "|" + std::to_string(stamp), dest);
 }
 
 TEST(SessionTest, DecodeSessionFailsForAnotherUser)
@@ -190,14 +190,45 @@ TEST(SessionTest, TokensForTheSameUserAreDistinctPerTimestamp)
 
 TEST(ProtoHelperTest, ValidHeaderReqAcceptsAServerMintedToken)
 {
-    const string token = BasicSession::Instance().genToken("alex", ST_PC, 1589932232432ULL);
+    // minted now: the header stamp is also now, and ValidToken checks both
+    // the request's freshness **and** the token's own age
+    const string token = BasicSession::Instance().genToken("alex", ST_PC);
     const CommonHeaderReq header = makeHeader("alex", token);
 
     string dest;
     ASSERT_TRUE(validHeaderReq(header, dest));
     // the payload carries the user name too - the token belongs to whom it
     // was issued to, it is not a bearer credential
-    EXPECT_EQ("alex" + std::to_string(int(ST_PC)) + "1589932232432", dest);
+    EXPECT_EQ("alex|" + std::to_string(int(ST_PC)) + "|", dest.substr(0, dest.rfind('|') + 1));
+}
+
+TEST(SessionTest, ATokenIssuedBeforeTheTTLIsRefusedEvenWithAFreshStamp)
+{
+    // the header stamp is caller-chosen and logout/update carry no request
+    // sign - if the token's embedded issue time were not checked, a stolen
+    // token replayed with stamp=now would never expire (issue 1 review)
+    auto &session = BasicSession::Instance();
+    const string secret = session.Secret();
+    const uint64_t savedTtl = session.TtlSec();
+    session.Init(secret, 3);
+    struct Restore
+    {
+        BasicSession *s;
+        string secret;
+        uint64_t ttl;
+        ~Restore() { s->Init(secret, ttl); }
+    } restore{&session, secret, savedTtl};
+
+    const uint64_t tenSecAgoMs = utils::NowMilliSec() - 10000;
+    const string aged = session.genToken("alex", ST_Android, tenSecAgoMs);
+    const uint64_t now = utils::NowSec();
+
+    // the request looks young; the token is old
+    EXPECT_FALSE(session.ValidToken(aged, "alex", now));
+
+    // freshly minted passes under the very same stamp - it is the token's
+    // age that was refused, not the stamp
+    EXPECT_TRUE(session.ValidToken(session.genToken("alex", ST_Android), "alex", now));
 }
 
 TEST(ProtoHelperTest, ValidHeaderReqRejectsForeignAndForgedTokens)

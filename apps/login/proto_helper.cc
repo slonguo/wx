@@ -31,7 +31,11 @@ json mockHeader(string userName, string &src)
     // real enumerator, never the *_Count sentinel, or the mock request
     // carries a system_type the server has no name for
     int sysType = utils::randInt(login::ST_Unknown + 1, login::ST_Count - 1);
-    string token = BasicSession::Instance().genToken(userName, sysType, stamp);
+    // the token's issue time is **milliseconds** (ValidToken reads it back
+    // out for the age check); the header stamp is seconds. Passing the
+    // seconds stamp here - which the unparsed payload used to hide - would
+    // mint a token that reads as issued in 1970
+    string token = BasicSession::Instance().genToken(userName, sysType, utils::NowMilliSec());
 
     json j = {
         {"user_name", userName},
