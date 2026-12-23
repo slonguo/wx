@@ -20,6 +20,7 @@ Exits non-zero on the first failing step.
 import hashlib
 import hmac
 import json
+import os
 import re
 import shutil
 import socket
@@ -37,6 +38,10 @@ HOST, PORT = ENDPOINT.split(":")
 # cannot forge a sign any more - that is docs/issues.md issue 1's fix.
 with open("confs/server.json") as _f:
     AUTH_SECRET = json.load(_f)["auth"]["token_secret"]
+# this run drives everything off confs/server.json; an inherited
+# WX_AUTH_SECRET would silently switch the server's key and make the
+# python-side re-signing disagree
+os.environ.pop("WX_AUTH_SECRET", None)
 
 # apps/login/defs.hpp MsgType
 MT_LOGIN_SUCCEED, MT_USER_INFO, MT_LOGOUT, MT_KICKED_OUT, MT_BROADCAST = 1, 2, 3, 4, 5
@@ -355,6 +360,25 @@ try:
                 with open(SERVER_LOG) as f:
                     tail = [ln for ln in f.read().splitlines() if "ERROR" in ln or "conn_pool" in ln][-10:]
                 print("  server log tail:\n    " + "\n    ".join(tail))
+
+    # --- fail closed: no usable secret must mean no server --------------------
+    # docs/issues.md issue 1 review: the placeholder secret is public (it is
+    # in the source), so starting with it would turn the server into a
+    # signing oracle for anyone who cloned the repo.
+    bad_cfg = "/tmp/wx-v2-smoke-noauth.json"
+    noauth = json.loads(open("confs/server.json").read())
+    noauth.pop("auth", None)
+    with open(bad_cfg, "w") as f:
+        json.dump(noauth, f)
+    p = subprocess.Popen([f"{BIN}/login-server", bad_cfg],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        refused_rc = p.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        refused_rc = 0  # it stayed up: that is the failure
+    check("server refuses to start without a secret", refused_rc != 0,
+          f" exit={refused_rc}")
 
     print("\nsmoke test OK")
 finally:

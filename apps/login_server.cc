@@ -1,5 +1,6 @@
 #include <string>
 #include <memory>
+#include <cstdlib>
 
 #include <grpcpp/grpcpp.h>
 
@@ -102,14 +103,29 @@ int main(int argc, char **argv)
     }
 
     // auth: tokens and request signatures are HMACed with this secret
-    // (docs/issues.md issue 1)
+    // (docs/issues.md issue 1). **Fail closed**: a server running on the
+    // source-shipped placeholder is a signing oracle for anyone who read
+    // the repo - every token, request signature and admin command could be
+    // forged. Refuse to start rather than serve under a public secret.
+    // WX_AUTH_SECRET overrides the config file, the orthodox way to keep
+    // the secret out of the repo entirely.
     auto authConf = Config::Instance().GetAuth();
+    if (const char *envSecret = ::getenv("WX_AUTH_SECRET"))
+    {
+        if (*envSecret != '\0')
+        {
+            authConf.token_secret = envSecret;
+        }
+    }
     login::BasicSession::Instance().Init(authConf.token_secret, authConf.token_ttl_sec);
     if (login::BasicSession::Instance().UsingDefaultSecret())
     {
-        LOG_F(WARNING, "auth.token_secret is the built-in placeholder - anyone with "
-                       "the source can mint tokens; set auth.token_secret in %s",
+        LOG_F(ERROR, "auth.token_secret is unset or the built-in placeholder: set "
+                     "auth.token_secret in %s or the WX_AUTH_SECRET environment "
+                     "variable. Refusing to start - with a public secret anyone "
+                     "could mint tokens and sign admin commands.",
               configFile.c_str());
+        return -1;
     }
 
     // start server

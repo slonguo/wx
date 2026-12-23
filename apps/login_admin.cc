@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -129,6 +130,15 @@ int main(int argc, char **argv)
             catch (const std::exception &e)
             {
                 cout << "warning: could not parse admin config: " << e.what() << endl;
+            }
+        }
+        // same override the server honours: a deployment that keeps the
+        // secret in WX_AUTH_SECRET must also be admin-able with it
+        if (const char *envSecret = ::getenv("WX_AUTH_SECRET"))
+        {
+            if (*envSecret != '\0')
+            {
+                secret = envSecret;
             }
         }
         login::BasicSession::Instance().Init(secret, ttl);
