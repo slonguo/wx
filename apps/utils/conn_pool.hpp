@@ -94,6 +94,7 @@ public:
     // since opening a connection is the slow thing here.
     bool populate(size_t size)
     {
+        capacity_ = size; // also the target for salvageLocked()'s refill
         while (true)
         {
             {
@@ -118,23 +119,89 @@ public:
     }
 
     // Blocks on a condition variable until a resource is returned or
-    // kAcquireTimeout expires; the old code threw ConnectionPoolFull the
+    // the acquire timeout expires; the old code threw ConnectionPoolFull the
     // instant the pool drained, turning normal transient saturation into
     // errors. On timeout it first tries to salvage a resource whose borrower
     // has vanished, then throws - the RPC handler wrappers turn that into
     // Status::INTERNAL.
+    //
+    // Liveness probe at hand-off (docs/issues.md, ConnPool todo): a pooled
+    // connection that died while idle - the DB was restarted; autoreconnect
+    // is off on purpose, a silent reconnect would reset the session under
+    // TransactionGuard - used to be handed out as-is and the first SQL threw,
+    // so every RPC failed with INTERNAL until the process was restarted:
+    // nothing ever removed the dead connections. `*resource` is mysql_ping
+    // on the MySQL instantiation (see connection::is_open), and it runs
+    // OUTSIDE the pool mutex: a ping against a hung peer blocks until the TCP
+    // timeout, and it must not park release()/counts() meanwhile. A resource
+    // fresh from the factory is trusted without a ping - a successful
+    // connect is itself the check.
     Resource get()
     {
+        const auto deadline = std::chrono::steady_clock::now() + acquireTimeout_;
         unique_lock<mutex> lock(mutex_);
-        if (!cv_.wait_for(lock, acquireTimeout_, [this] { return !pool_.empty(); }))
+        while (true)
         {
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= deadline)
+            {
+                return salvageLocked();
+            }
+            // +1ms ceiling: duration_cast truncates, and stealing up to a
+            // millisecond from the advertised acquire timeout is not free
+            const auto remaining =
+                std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now) +
+                std::chrono::milliseconds(1);
+            if (!cv_.wait_for(lock, remaining, [this] { return !pool_.empty(); }))
+            {
+                return salvageLocked();
+            }
+
+            Resource resource = pool_.front();
+            pool_.pop_front();
+
+            // probe (and recreate, if needed) without holding mutex_
+            lock.unlock();
+            const bool alive = static_cast<bool>(resource && *resource);
+            Resource replacement;
+            if (!alive)
+            {
+                try
+                {
+                    replacement = make();
+                    if (replacement && !static_cast<bool>(*replacement))
+                    {
+                        replacement.reset(); // the factory produced a dud
+                    }
+                }
+                catch (const std::exception &e)
+                {
+                    LOG_F(ERROR, "could not replace a dead pooled resource: %s", e.what());
+                    replacement.reset();
+                }
+            }
+            lock.lock();
+
+            if (alive)
+            {
+                borrowed_.insert(resource);
+                return resource;
+            }
+            if (replacement)
+            {
+                LOG_F(INFO, "discarded a dead pooled resource and handed out a fresh one");
+                borrowed_.insert(replacement);
+                return replacement;
+            }
+            // Dead resource and the DB is unreachable right now. Do NOT keep
+            // eating corpses: one per acquire, so a pool full of them during
+            // an outage drains a connection at a time instead of all ten in
+            // the first call, and the survivors are still there to be
+            // replaced once the DB is back. salvageLocked() gets the last
+            // shot: a stranded slot, a full refill if the DB became
+            // reachable again, or the usual throw.
             return salvageLocked();
         }
-
-        Resource resource = pool_.front();
-        pool_.pop_front();
-        borrowed_.insert(resource);
-        return resource;
     }
 
     void release(Resource resource)
@@ -215,6 +282,43 @@ private:
             }
         }
 
+        // Nothing was salvageable. Last resort before declaring the pool
+        // full: the DB may have only just become reachable again (a restart
+        // drains the pool - every corpse gets dropped at hand-off), so try
+        // to refill it to capacity from the factory right now. One refill
+        // heals the whole pool instead of trickling back one connection per
+        // acquire; a still-unreachable DB fails the first creation and
+        // breaks immediately.
+        while (factory_ && pool_.size() + borrowed_.size() < capacity_)
+        {
+            try
+            {
+                Resource fresh = factory_();
+                if (!fresh || !static_cast<bool>(*fresh))
+                {
+                    break;
+                }
+                pool_.push_back(std::move(fresh));
+            }
+            catch (const std::exception &e)
+            {
+                LOG_F(ERROR, "could not refill the pool: %s", e.what());
+                break;
+            }
+        }
+        if (!pool_.empty())
+        {
+            Resource resource = pool_.front();
+            pool_.pop_front();
+            borrowed_.insert(resource);
+            LOG_F(INFO, "refilled the pool after an outage and handed out a fresh resource");
+            return resource;
+        }
+
+        if (!factory_)
+        {
+            throw ConnectionAllocationFail();
+        }
         throw ConnectionPoolFull();
     }
 
@@ -222,6 +326,7 @@ protected:
     factory_type factory_;
     deque<Resource> pool_;
     set<Resource> borrowed_;
+    size_t capacity_ = 0; // what populate() last aimed for; refill target
     mutex mutex_;
     condition_variable cv_;
     std::chrono::milliseconds acquireTimeout_{kAcquireTimeout};
@@ -232,6 +337,13 @@ protected:
 class ConnPool : public ResourcePool<shared_ptr<connection>>
 {
 public:
+    // Cap on how long one network phase (connect/read/write, and the ping
+    // behind the liveness probe at hand-off) may block. The DB is in docker
+    // on localhost; five seconds is orders of magnitude past any healthy
+    // operation, and without it a half-open socket after a DB restart hangs
+    // in TCP retransmission for minutes and parks the gRPC handler there.
+    static constexpr unsigned int kIoTimeoutSec = 5;
+
     ConnPool() = default;
     ConnPool(const ConnPool &) = delete;
     ConnPool &operator=(const ConnPool &) = delete;
@@ -239,7 +351,9 @@ public:
     bool Init(DBConfig dc)
     {
         conf_ = dc;
-        SetFactory([dc] { return make_shared<connection>(dc.conn); });
+        conf_.conn.read_timeout = kIoTimeoutSec;
+        conf_.conn.write_timeout = kIoTimeoutSec;
+        SetFactory([dc = conf_] { return make_shared<connection>(dc.conn); });
         return populate(dc.pool_size);
     }
 

@@ -757,7 +757,9 @@ namespace daotk {
 				const std::string _init_command = "",
 				const std::string _charset = "",
 				unsigned int _port = 0,
-				unsigned long _client_flag = 0
+				unsigned long _client_flag = 0,
+				unsigned int _read_timeout = 0,
+				unsigned int _write_timeout = 0
 			) :	server(_server),
 				username(_username),
 				password(_password),
@@ -767,7 +769,9 @@ namespace daotk {
 				init_command(_init_command),
 				charset(_charset),
 				port(_port),
-				client_flag(_client_flag)
+				client_flag(_client_flag),
+				read_timeout(_read_timeout),
+				write_timeout(_write_timeout)
 			{}
 
 			std::string server;
@@ -780,6 +784,14 @@ namespace daotk {
 			std::string charset;
 			unsigned int port;
 			unsigned long client_flag;
+			// added(slonguo): caps for how long one network phase may block.
+			// Without them a mysql_ping() or a query against a half-open
+			// socket (the DB was restarted and never sent FIN) hangs until
+			// the OS TCP retransmission timeout - minutes - and parks the
+			// gRPC handler the whole time. The pool's liveness probe at
+			// hand-off depends on ping failing bounded; see utils/conn_pool.hpp.
+			unsigned int read_timeout;
+			unsigned int write_timeout;
 		};
 
 
@@ -817,6 +829,10 @@ namespace daotk {
 				if (!options.charset.empty()) mysql_options(my_conn, MYSQL_SET_CHARSET_NAME, options.charset.c_str());
 				if (!options.init_command.empty()) mysql_options(my_conn, MYSQL_INIT_COMMAND, options.init_command.c_str());
 				if (options.timeout > 0) mysql_options(my_conn, MYSQL_OPT_CONNECT_TIMEOUT, (char*)&options.timeout);
+				// added(slonguo): bound ping/query blocking against a peer that
+				// vanished without closing the socket (see connect_options)
+				if (options.read_timeout > 0) mysql_options(my_conn, MYSQL_OPT_READ_TIMEOUT, (char*)&options.read_timeout);
+				if (options.write_timeout > 0) mysql_options(my_conn, MYSQL_OPT_WRITE_TIMEOUT, (char*)&options.write_timeout);
 
 				if (nullptr == mysql_real_connect(my_conn, options.server.c_str(), options.username.c_str(), options.password.c_str(), options.dbname.c_str(), options.port, NULL, options.client_flag)) {
 					mysql_close(my_conn);

@@ -66,10 +66,11 @@ class TestPool : public Pool
 {
 public:
     explicit TestPool(size_t size, bool allAlive = true, long acquireTimeoutMs = 60)
-        : ResourcePool<Conn>([this, allAlive] {
+        : ResourcePool<Conn>([this] {
              ++created_;
-             return make_shared<FakeConn>(created_, allAlive);
-         })
+             return make_shared<FakeConn>(created_, createsAlive_.load());
+         }),
+          createsAlive_(allAlive)
     {
         SetAcquireTimeout(milliseconds(acquireTimeoutMs));
         populated_ = populate(size);
@@ -77,6 +78,11 @@ public:
 
     bool populated() const { return populated_; }
     int created() const { return created_; }
+
+    // simulate "the database is down and stays down": the factory's next
+    // creations come back dead, the way a fresh connect attempt fails while
+    // the server is unreachable
+    void setCreatesAlive(bool alive) { createsAlive_.store(alive); }
 
     // A checked-out handle whose borrower has died: borrowed_ is its only
     // owner, which is the situation salvageLocked exists for.
@@ -92,6 +98,7 @@ public:
 private:
     int created_ = 0;
     bool populated_ = false;
+    std::atomic<bool> createsAlive_{true};
     weak_ptr<FakeConn> stranded_;
 };
 
@@ -224,6 +231,59 @@ TEST(ConnPoolTest, ADeadStrandedConnectionIsReplacedWithAFreshOne)
     EXPECT_NE(deadId, replacement->id);
     EXPECT_TRUE(bool(*replacement)) << "a dead connection was handed out again";
     EXPECT_EQ(createdBefore + 1, pool.created()) << "no new connection was opened";
+}
+
+TEST(ConnPoolTest, AConnectionThatDiedWhileIdleIsReplacedAtAcquire)
+{
+    // docs/issues.md (ConnPool todo): after a DB restart the pool kept
+    // handing out the corpses - nothing ever noticed them, so every RPC came
+    // back INTERNAL until the process was restarted. get() now probes at
+    // hand-off (mysql_ping on the real connection) and replaces a dead one
+    // on the spot.
+    TestPool pool(1);
+    Conn first = pool.get();
+    first->kill();       // the DB restarts while this one is checked out
+    pool.release(first); // the guard hands it back like any other
+
+    const int createdBefore = pool.created();
+    Conn second = pool.get();
+    EXPECT_TRUE(bool(*second)) << "a dead connection was handed out";
+    EXPECT_NE(first, second);
+    EXPECT_EQ(createdBefore + 1, pool.created()) << "the dead slot was recreated exactly once";
+    EXPECT_EQ(std::make_pair(size_t(0), size_t(1)), pool.counts());
+}
+
+TEST(ConnPoolTest, DeadAtAcquireWithTheDatabaseDownTimesOutInsteadOfHandingItOut)
+{
+    // dead connection + a DB that is still unreachable: the corpse is
+    // dropped, and get() follows the old timeout -> ConnectionPoolFull path
+    // instead of handing the broken one out or growing unboundedly
+    TestPool pool(1);
+    Conn first = pool.get();
+    first->kill();
+    pool.release(first);
+    pool.setCreatesAlive(false); // and the server stays unreachable
+
+    EXPECT_THROW(pool.get(), ConnectionPoolFull);
+    EXPECT_THROW(pool.get(), ConnectionPoolFull); // again: no accumulation
+    EXPECT_EQ(std::make_pair(size_t(0), size_t(0)), pool.counts());
+}
+
+TEST(ConnPoolTest, AnEmptyPoolRefillsFromTheFactoryOnTheNextAcquire)
+{
+    // A full outage drains the pool - hand-off drops every corpse. The
+    // first acquire that finds the DB reachable again must heal the pool in
+    // one shot; without the refill the pool would trickle back one
+    // connection per RPC and every other acquire would burn its timeout.
+    TestPool pool(2, /*allAlive=*/false); // the DB is down for populate()
+    EXPECT_FALSE(pool.populated());
+
+    pool.setCreatesAlive(true); // and the DB is back
+    Conn first = pool.get();
+    ASSERT_TRUE(first != nullptr);
+    EXPECT_TRUE(bool(*first));
+    EXPECT_EQ(std::make_pair(size_t(1), size_t(1)), pool.counts())
+        << "the pool was not refilled to capacity";
 }
 
 TEST(ConnPoolTest, SalvageStillRefusesToStealFromALivingBorrower)

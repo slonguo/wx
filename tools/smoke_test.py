@@ -20,6 +20,7 @@ Exits non-zero on the first failing step.
 import hashlib
 import json
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -168,8 +169,11 @@ def kill_stray_servers():
 
 kill_stray_servers()
 time.sleep(0.5)
+SERVER_LOG = "/tmp/wx-v2-smoke-server.log"
+_srvlog = open(SERVER_LOG, "w")
 server = subprocess.Popen([f"{BIN}/login-server", "confs/server.json"],
-                          stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+                          stdout=_srvlog, stderr=subprocess.STDOUT)
+print(f"server log: {SERVER_LOG}")
 sessions = []
 try:
     for _ in range(60):
@@ -272,6 +276,40 @@ try:
 
     out = run("login-client", [f"login {compact(mock('login', 'nosuchuser' + str(int(time.time()))))}"])
     check("unknown user reported", code_of(out) == 4)
+
+    # --- DB restart: the pool must heal itself --------------------------------
+    # docs/issues.md (ConnPool todo): before the liveness probe at hand-off,
+    # a restarted MySQL left every pooled connection dead-but-handed-out -
+    # every RPC came back INTERNAL until the process itself was restarted.
+    # get() now pings at borrow and replaces corpses on the spot, so the very
+    # next RPC after the database is back must succeed on the OLD process.
+    if not shutil.which("docker"):
+        print("SKIP  pool self-heal after a DB restart (docker not on PATH)")
+    else:
+        r = subprocess.run(["docker", "compose", "-f", "confs/docker-compose.yaml",
+                            "restart", "db"], capture_output=True, text=True)
+        if r.returncode != 0:
+            check("docker compose restart db", False, (r.stderr or r.stdout).strip()[:200])
+        else:
+            healed = False
+            last_out = ""
+            deadline = time.time() + 60  # MySQL 8 takes a few seconds to come back
+            while time.time() < deadline:
+                out = run("login-admin", [f"getuser {user}"], timeout=15)
+                if '"user_name"' in out and user in out:
+                    healed = True
+                    break
+                last_out = out
+                time.sleep(1.0)
+            detail = ""
+            if not healed:
+                detail = (("last probe: " + " ".join(last_out.split())[:160]) if last_out else
+                          "no successful RPC within 60s of restarting MySQL")
+            check("pool self-heals after a DB restart", healed, detail)
+            if not healed:
+                with open(SERVER_LOG) as f:
+                    tail = [ln for ln in f.read().splitlines() if "ERROR" in ln or "conn_pool" in ln][-10:]
+                print("  server log tail:\n    " + "\n    ".join(tail))
 
     print("\nsmoke test OK")
 finally:
