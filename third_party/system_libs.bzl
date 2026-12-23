@@ -21,8 +21,8 @@ def _grpcpp_repo_impl(rctx):
     seen = {}
     for pkg in _PACKAGES:
         if rctx.execute(["pkg-config", "--exists", pkg]).return_code != 0:
-            fail("pkg-config does not know about '%s'; on Arch run " +
-                 "pacman -S protobuf grpc (pkgconf provides pkg-config)" % pkg)
+            fail(("pkg-config does not know about '%s'; on Arch run " +
+                  "pacman -S protobuf grpc (pkgconf provides pkg-config)") % pkg)
         res = rctx.execute(["pkg-config", "--libs", pkg])
         if res.return_code != 0:
             fail("pkg-config --libs %s failed: %s" % (pkg, res.stderr))
