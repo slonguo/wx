@@ -18,6 +18,7 @@ be empty and no pooled connection may stay borrowed once everyone has left.
 Exits non-zero on the first failing step.
 """
 import hashlib
+import hmac
 import json
 import re
 import shutil
@@ -30,6 +31,12 @@ import time
 BIN = "bazel-bin/apps"
 ENDPOINT = "127.0.0.1:12345"
 HOST, PORT = ENDPOINT.split(":")
+
+# the smoke run is the trusted side: it holds server.json, so it can re-sign
+# payloads the way the (mock) tooling does. A client without this secret
+# cannot forge a sign any more - that is docs/issues.md issue 1's fix.
+with open("confs/server.json") as _f:
+    AUTH_SECRET = json.load(_f)["auth"]["token_secret"]
 
 # apps/login/defs.hpp MsgType
 MT_LOGIN_SUCCEED, MT_USER_INFO, MT_LOGOUT, MT_KICKED_OUT, MT_BROADCAST = 1, 2, 3, 4, 5
@@ -107,14 +114,15 @@ def mock(kind, user):
 def resign_register(payload):
     """Re-sign a register payload after editing a signed field.
 
-    Mirrors login::validRegisterReq: md5(user_name+token+stamp + phone +
-    system_type+device_type+channel_type+device_name+device_id).
+    Mirrors login::validRegisterReq: HMAC-MD5 under the server's auth secret
+    over user_name+token+stamp + phone +
+    system_type+device_type+channel_type+device_name+device_id.
     """
     h, d = payload["header"], payload["device_info"]
     src = (h["user_name"] + h["token"] + str(h["stamp"]) + payload["phone_number"] +
            str(d["system_type"]) + str(d["device_type"]) + str(d["channel_type"]) +
            d["device_name"] + d["device_id"])
-    payload["sign"] = hashlib.md5(src.encode()).hexdigest()
+    payload["sign"] = hmac.new(AUTH_SECRET.encode(), src.encode(), hashlib.md5).hexdigest()
     return payload
 
 
@@ -237,6 +245,9 @@ try:
           shown["db"]["conn"]["username"] == "***hidden***"
           and shown["db"]["conn"]["password"] == "***hidden***"
           and "passwd" not in json.dumps(shown))
+    check("config show hides the auth secret",
+          shown["auth"]["token_secret"] == "***hidden***"
+          and AUTH_SECRET not in json.dumps(shown))
 
     out = run("login-admin", ['config set {"kick_mode":2}'])
     check("config set kick-new accepted", code_of(out) == 0)
@@ -276,6 +287,40 @@ try:
 
     out = run("login-client", [f"login {compact(mock('login', 'nosuchuser' + str(int(time.time()))))}"])
     check("unknown user reported", code_of(out) == 4)
+
+    # --- password login (LT_Password) ---------------------------------------
+    # the register payload's token field carried md5(password); replay it as
+    # the credential, signing locally with the shared secret (the smoke run
+    # is the trusted side - a stranger without it could not build this
+    # request at all, which is docs/issues.md issue 1's point)
+    def sign_login(p):
+        h, d = p["header"], p["device_info"]
+        src = (h["user_name"] + h["token"] + str(h["stamp"]) + "1" +  # "1" = LT_Password
+               str(d["system_type"]) + str(d["device_type"]) + str(d["channel_type"]) +
+               d["device_name"] + d["device_id"])
+        return hmac.new(AUTH_SECRET.encode(), src.encode(), hashlib.md5).hexdigest()
+
+    pwd_login = json.loads(json.dumps(reg))
+    pwd_login["header"]["token"] = reg["header"]["token"][:32]
+    pwd_login["header"]["stamp"] = int(time.time())
+    pwd_login["login_type"] = 1
+    del pwd_login["phone_number"]  # LoginReq has no phone field; reg copied it
+    pwd_login["sign"] = sign_login(pwd_login)
+    # a successful login enters the push loop, so it needs a live session
+    # (run() would sit in Read until timeout)
+    pwd_session = Session("login-client")
+    sessions.append(pwd_session)
+    pwd_session.send(f"login {compact(pwd_login)}")
+    check("password login succeeds", pwd_session.wait_for(rf"msg_type\D*{MT_LOGIN_SUCCEED}\b"),
+          pwd_session.dump()[-160:])
+
+    wrong = json.loads(json.dumps(pwd_login))
+    wrong["header"]["token"] = hashlib.md5(b"not-the-password").hexdigest()
+    wrong["header"]["stamp"] = int(time.time())
+    wrong["sign"] = sign_login(wrong)
+    out = run("login-client", [f"login {compact(wrong)}"])
+    check("password login rejects a wrong password", code_of(out) == 8,
+          " " .join(out.split())[-160:])
 
     # --- DB restart: the pool must heal itself --------------------------------
     # docs/issues.md (ConnPool todo): before the liveness probe at hand-off,

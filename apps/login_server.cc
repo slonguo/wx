@@ -9,6 +9,7 @@
 #include "apps/login/dao.hpp"
 #include "apps/login/defs.hpp"
 #include "apps/login/service.hpp"
+#include "apps/login/session.hpp"
 
 using std::string;
 using std::unique_ptr;
@@ -85,6 +86,17 @@ int main(int argc, char **argv)
         // failure, not a crash to be triaged
         LOG_F(ERROR, "db init failed");
         return -1;
+    }
+
+    // auth: tokens and request signatures are HMACed with this secret
+    // (docs/issues.md issue 1)
+    auto authConf = Config::Instance().GetAuth();
+    login::BasicSession::Instance().Init(authConf.token_secret, authConf.token_ttl_sec);
+    if (login::BasicSession::Instance().UsingDefaultSecret())
+    {
+        LOG_F(WARNING, "auth.token_secret is the built-in placeholder - anyone with "
+                       "the source can mint tokens; set auth.token_secret in %s",
+              configFile.c_str());
     }
 
     // start server

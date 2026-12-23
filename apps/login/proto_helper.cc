@@ -83,7 +83,7 @@ string mockRegisterData(string userName)
     json headerJ = mockRegisterHeader(userName, phoneNumber, headerS);
     json deviceJ = mockDevice(deviceS);
 
-    string sign = joyee::md5(headerS + phoneNumber + deviceS);
+    string sign = BasicSession::Instance().Sign(headerS + phoneNumber + deviceS);
     json j = {
         {"header", headerJ},
         {"phone_number", phoneNumber},
@@ -96,11 +96,15 @@ string mockRegisterData(string userName)
 
 string mockLoginData(string userName)
 {
+    // deliberately LT_Session: the mock logs in with a real session token,
+    // which only the server (RegisterResp.token) or a holder of the auth
+    // secret can mint. The old random login_type made the mock's meaning
+    // drift with the enum.
     string headerS, deviceS;
     json headerJ = mockHeader(userName, headerS);
     json deviceJ = mockDevice(deviceS);
-    int loginType = utils::randInt(login::LT_Unknown + 1, login::LT_Count - 1);
-    string sign = joyee::md5(headerS + ts(loginType) + deviceS);
+    int loginType = login::LT_Session;
+    string sign = BasicSession::Instance().Sign(headerS + ts(loginType) + deviceS);
     json j = {
         {"header", headerJ},
         {"login_type", loginType},
@@ -150,7 +154,10 @@ string toString(const CommonHeaderReq &header)
 
 bool validHeaderReq(const CommonHeaderReq &req, string &result)
 {
-    return BasicSession::Instance().decodeSession(req.token(), req.user_name(), result);
+    // token mac under the server secret + payload ownership + stamp inside
+    // the TTL; result gets the verified payload (sysType+timestamp after
+    // the user name) for callers that want to inspect it
+    return BasicSession::Instance().ValidToken(req.token(), req.user_name(), req.stamp(), &result);
 }
 
 bool validRegisterFields(const RegisterReq *req)
@@ -169,20 +176,19 @@ bool validRegisterReq(const RegisterReq *req)
     {
         return false;
     }
-    return joyee::md5(toString(req->header()) + req->phone_number() + toString(req->device_info())) == req->sign();
+    return BasicSession::Instance().ValidSign(
+        toString(req->header()) + req->phone_number() + toString(req->device_info()), req->sign());
 }
 
 bool validLoginReq(const LoginReq *req)
 {
-    // validLoginReq currently only does token/session check here to facilitate data mocking
-    // skipped (username/phone,passwd) login
-    // this function can be easily extended with the login_type differentiator in request
-    string dest;
-    if (!validHeaderReq(req->header(), dest))
-    {
-        return false;
-    }
-    return joyee::md5(toString(req->header()) + ts(req->login_type()) + toString(req->device_info())) == req->sign();
+    // shape + signature only. The credential itself is verified in
+    // LoginServiceImpl::doLogin, which owns the login_type branch
+    // (LT_Session: token mac + TTL via validHeaderReq; LT_Password: dao
+    // comparison; anything else: rejected) - it needs the dao, and this
+    // file stays database-free (docs/issues.md issue 1).
+    return BasicSession::Instance().ValidSign(
+        toString(req->header()) + ts(req->login_type()) + toString(req->device_info()), req->sign());
 }
 
 } // namespace login

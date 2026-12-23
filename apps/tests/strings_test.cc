@@ -65,66 +65,74 @@ TEST(StringsTest, EncodeDecodeRoundTrip)
     }
 }
 
-TEST(StringsTest, TokenLayoutIsMd5ThenReversedHex)
+TEST(StringsTest, TokenLayoutIsHmacThenReversedHex)
 {
     const string src = "141589932232432";
     const string key = "alex";
     const string token = makeToken(src, key);
 
-    // md5(payload + key), both padded to 16, followed by bin2hex of the
-    // *padded* payload reversed - the payload is padded before it is encoded,
-    // so the hex half is 2 * max(len, 16) characters, not 2 * len
-    string paddedSrc = src;
-    utils::pad2right(paddedSrc, 16, ' ');
-    string paddedKey = key;
-    utils::pad2left(paddedKey, 16, ' ');
-    EXPECT_EQ(joyee::md5(paddedSrc + paddedKey) + bin2hex(string(paddedSrc.rbegin(), paddedSrc.rend())),
-              token);
-    EXPECT_EQ(32u + 2 * 16, token.size());
+    // HMAC-MD5(payload, key), followed by bin2hex of the payload reversed.
+    // (The layout used to open with md5(payload + key) over 16-char padded
+    // halves - a keyed hash, not a MAC; docs/issues.md issue 1 replaced it
+    // with the rfc2104 construction and dropped the padding hack.)
+    EXPECT_EQ(utils::hmacMd5(key, src) + bin2hex(string(src.rbegin(), src.rend())), token);
+    EXPECT_EQ(32u + 2 * src.size(), token.size());
 
-    // a payload longer than the pad width is carried verbatim
+    // any payload length is carried verbatim - there is no pad width anymore
     const string longSrc = "21589932232129000000000000";
     EXPECT_EQ(32u + 2 * longSrc.size(), makeToken(longSrc, key).size());
 }
 
-TEST(StringsTest, PayloadIsRightPaddedWithSpacesSoTrailingSpacesAreNotPartOfIt)
+TEST(StringsTest, PayloadIsCarriedVerbatim)
 {
-    // encode() pads the payload to 16 chars with spaces and decode() rtrims
-    // them back off, so payloads that differ only in trailing spaces (and an
-    // empty one) share a single token. Harmless for the tokens actually in
-    // use (they always carry a timestamp), pinned so a change is deliberate.
-    string key = "alex";
-    string empty;
-    const string emptyToken = utils::encode(empty, key);
-
-    string spaces(8, ' ');
-    string keyCopy = key;
-    const string spacesToken = utils::encode(spaces, keyCopy);
-    EXPECT_EQ(emptyToken, spacesToken);
-
-    string trailing = "ab  ";
-    string keyCopy2 = key;
-    const string trailingToken = utils::encode(trailing, keyCopy2);
-
-    string keyForDecode = key;
-    string dest = "untouched";
-    ASSERT_TRUE(utils::decode(emptyToken, keyForDecode, dest));
-    EXPECT_EQ("", dest);
-
-    keyForDecode = key;
-    ASSERT_TRUE(utils::decode(trailingToken, keyForDecode, dest));
-    EXPECT_EQ("ab", dest); // the trailing spaces did not survive the round trip
+    // The old encode() padded payloads to 16 chars and decode() rtrims them,
+    // collapsing payloads that differ only in trailing spaces. With the HMAC
+    // layout the payload round-trips byte for byte - including spaces.
+    const string token = makeToken("ab  ", "alex");
+    EXPECT_EQ("ab  ", decodeOk("ab  ", "alex"));
+    EXPECT_EQ("", decodeOk("", "alex"));
+    EXPECT_NE(makeToken("ab", "alex"), makeToken("ab  ", "alex"));
 }
 
-TEST(StringsTest, EncodePadsItsArgumentsInPlace)
+TEST(StringsTest, EncodeLeavesItsArgumentsAlone)
 {
-    // documented sharp edge: both arguments are padded to 16 chars by the
-    // call itself, so a caller that reuses them afterwards sees the padding
-    string src = "ab";
-    string key = "cd";
+    // the old signature took both arguments by non-const reference and
+    // *padded them in place*; a caller reusing them saw the padding. The
+    // HMAC layout needs no padding, and the signature is const& now.
+    const string src = "ab";
+    const string key = "cd";
     utils::encode(src, key);
-    EXPECT_EQ("ab              ", src);
-    EXPECT_EQ("              cd", key);
+    EXPECT_EQ("ab", src);
+    EXPECT_EQ("cd", key);
+}
+
+TEST(StringsTest, HmacMd5KnownAnswerVectors)
+{
+    // rfc2104 appendix A.1 vectors (cross-checked with
+    // `openssl dgst -md5 -hmac`), proving the construction is *standard*
+    // HMAC-MD5 - inner digest raw, not hex-nested
+    EXPECT_EQ("9294727a3638bb1c13f48ef8158bfc9d",
+              utils::hmacMd5(string(16, '\x0b'), "Hi There"));
+    EXPECT_EQ("750c783e6ab0b503eaa86e310a5db738",
+              utils::hmacMd5("Jefe", "what do ya want for nothing?"));
+    EXPECT_EQ("2ab8b9a9f7d3894d15ad8383b97044b2",
+              utils::hmacMd5(string(20, '\xaa'), string(50, '\xdd')));
+    // key longer than the 64-byte block gets hashed first
+    EXPECT_EQ("6b1ab7fe4bd7bf8f0b62e6ce61b9d0cd",
+              utils::hmacMd5(string(80, '\xaa'),
+                             "Test Using Larger Than Block-Size Key - Hash Key First"));
+    EXPECT_EQ(32u, utils::hmacMd5("", "").size());
+}
+
+TEST(StringsTest, ConstantTimeEqualsBasics)
+{
+    EXPECT_TRUE(utils::constantTimeEquals("abc", "abc"));
+    EXPECT_FALSE(utils::constantTimeEquals("abc", "abd"));
+    // embedded NUL needs an explicit size - string("abc\0e") from a const
+    // char* would stop at the NUL and silently compare "abc" to "abc"
+    EXPECT_FALSE(utils::constantTimeEquals("abc", string("abc\0e", 5)));
+    EXPECT_TRUE(utils::constantTimeEquals("", ""));
+    EXPECT_FALSE(utils::constantTimeEquals("", "a"));
 }
 
 TEST(StringsTest, DecodeRejectsWrongKey)

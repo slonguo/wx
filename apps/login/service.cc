@@ -8,12 +8,14 @@
 
 #include "apps/3rd/json.hpp"
 #include "apps/3rd/loguru.hpp"
+#include "apps/3rd/md5.hpp"
 #include "apps/login/config.hpp"
 #include "apps/login/dao.hpp"
 #include "apps/login/defs.hpp"
 #include "apps/login/proto_helper.hpp"
 #include "apps/login/session.hpp"
 #include "apps/login/stream.hpp"
+#include "apps/utils/strings.hpp"
 
 namespace login
 {
@@ -175,9 +177,10 @@ Status LoginServiceImpl::doLogin(ServerContext *ctx, const LoginReq *req, Server
     CommonHeaderResp header;
     SetCommonHeaderResp(header, RespCode::OK);
 
-    // validLoginReq currently only does token/session check here to facilitate data mocking
-    // skipped (username/phone,passwd) login
-    // this function can be easily extended with the login_type differentiator in request
+    // The request shape and the (HMAC) signature were checked above; the
+    // credential itself is verified here, per login_type - the branch the
+    // old comment promised (docs/issues.md issue 1). Credentials before
+    // state: nothing about kick/kick-new happens until this passes.
     LoginResp resp;
     if (!login::validLoginReq(req))
     {
@@ -189,6 +192,49 @@ Status LoginServiceImpl::doLogin(ServerContext *ctx, const LoginReq *req, Server
     }
 
     string userName = req->header().user_name();
+    if (req->login_type() == LT_Password)
+    {
+        // the token field carries md5(password) for this login type; the
+        // stored form is md5(salt + clientHash), compared without leaking
+        // where the first differing byte is
+        UserSecureInfo usi;
+        if (!dao_.GetUserSecureInfo(userName, usi))
+        {
+            SetCommonHeaderResp(header, RespCode::User_Not_Found);
+            resp.mutable_header()->CopyFrom(header);
+            return replyAndEnd(resp);
+        }
+        const string clientHash = req->header().token().substr(0, 32);
+        if (!utils::constantTimeEquals(joyee::md5(usi.salt + clientHash), usi.passwd))
+        {
+            LOG_F(INFO, "password check failed for %s", userName.c_str());
+            SetCommonHeaderResp(header, RespCode::Auth_Failed);
+            resp.mutable_header()->CopyFrom(header);
+            return replyAndEnd(resp);
+        }
+    }
+    else if (req->login_type() == LT_Session)
+    {
+        string dest;
+        if (!login::validHeaderReq(req->header(), dest))
+        {
+            LOG_F(INFO, "token check failed for %s", userName.c_str());
+            SetCommonHeaderResp(header, RespCode::Auth_Failed);
+            resp.mutable_header()->CopyFrom(header);
+            return replyAndEnd(resp);
+        }
+    }
+    else
+    {
+        // LT_Phone and friends are refused outright. The old code treated
+        // *every* login_type as LT_Session - a request could smuggle any
+        // enum value through and be authenticated by the token path.
+        LOG_F(INFO, "unsupported login_type %u for %s", req->login_type(), userName.c_str());
+        SetCommonHeaderResp(header, RespCode::Invalid_Header_Request);
+        resp.mutable_header()->CopyFrom(header);
+        return replyAndEnd(resp);
+    }
+
     if (!dao_.GetUserBasicInfo(userName, ubi))
     {
         SetCommonHeaderResp(header, RespCode::User_Not_Found);

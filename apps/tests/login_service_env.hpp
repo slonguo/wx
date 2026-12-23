@@ -245,9 +245,10 @@ protected:
 
     // ---- helpers ----------------------------------------------------------
 
-    // A RegisterReq whose sign is computed the way a well-behaved client does
-    // (md5 over header|phone|device). `signOk = false` corrupts the sign so
-    // the request must be rejected.
+    // A RegisterReq whose sign is computed the way a well-behaved client
+    // does (HMAC with the server secret over header|phone|device - the
+    // tests are the trusted side and hold the secret). `signOk = false`
+    // corrupts the sign so the request must be rejected.
     static RegisterReq makeRegisterReq(const string &userName, const string &phoneNumber,
                                        uint32_t sysType = ST_Android, bool signOk = true)
     {
@@ -258,27 +259,30 @@ protected:
         req.set_phone_number(phoneNumber);
         fillDevice(req.mutable_device_info(), sysType);
 
-        const string sign = joyee::md5(login::toString(req.header()) + req.phone_number() +
-                                       login::toString(req.device_info()));
+        const string sign = BasicSession::Instance().Sign(
+            login::toString(req.header()) + req.phone_number() + login::toString(req.device_info()));
         req.set_sign(signOk ? sign : corrupt(sign));
         return req;
     }
 
-    // LoginReq for an already-registered user. `token` defaults to one minted
-    // by the server-side generator (there is no password check yet, see
-    // issue 1), which is exactly what makes a forged token work today.
+    // LoginReq for an already-registered user. LT_Session by default, with
+    // a server-style token; pass LT_Password plus the account's client-side
+    // password hash (its register token, see regToken) in `token` to test
+    // the credential branch (docs/issues.md issue 1).
     static LoginReq makeLoginReq(const string &userName, uint32_t sysType = ST_Android,
-                                 bool signOk = true, string token = "")
+                                 bool signOk = true, string token = "", uint32_t loginType = LT_Session,
+                                 uint64_t stampAgeSec = 0)
     {
         LoginReq req;
         req.mutable_header()->set_user_name(userName);
         req.mutable_header()->set_token(token.empty() ? BasicSession::Instance().genToken(userName, sysType) : token);
-        req.mutable_header()->set_stamp(utils::NowSec());
-        req.set_login_type(LT_Session);
+        req.mutable_header()->set_stamp(utils::NowSec() - stampAgeSec);
+        req.set_login_type(loginType);
         fillDevice(req.mutable_device_info(), sysType);
 
-        const string sign = joyee::md5(login::toString(req.header()) + std::to_string(req.login_type()) +
-                                       login::toString(req.device_info()));
+        const string sign = BasicSession::Instance().Sign(
+            login::toString(req.header()) + std::to_string(req.login_type()) +
+            login::toString(req.device_info()));
         req.set_sign(signOk ? sign : corrupt(sign));
         return req;
     }

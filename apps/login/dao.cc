@@ -7,6 +7,7 @@
 #include "apps/3rd/json.hpp"
 #include "apps/login/defs.hpp"
 #include "apps/utils/strings.hpp"
+#include "apps/3rd/md5.hpp"
 
 namespace login
 {
@@ -22,7 +23,12 @@ bool Dao::Init(DBConfig dc)
 bool Dao::AddRegisterInfo(const RegisterReq *req)
 {
     LOG_F(INFO, "start add register info");
-    string passwd(req->header().token().substr(0, 32));
+    // the register request carries md5(password) in its token field (the
+    // wire never sees the plaintext); it is stored salted so identical
+    // passwords no longer share a hash and offline cracking starts per-user
+    const string clientHash = req->header().token().substr(0, 32);
+    const string salt = utils::randGenAlphaNum(32);
+    const string storedPasswd = joyee::md5(salt + clientHash);
     ConnGuard conn(cp_);
     // The three inserts below are one unit of work (docs/issues.md issue 5):
     // user_secure_tab, user_basic_tab and user_register_tab either all
@@ -38,9 +44,9 @@ bool Dao::AddRegisterInfo(const RegisterReq *req)
 
     prepared_stmt s1(
         *conn,
-        "insert into user_secure_tab set user_name = ?, phone_number = ?, passwd = ?, status = ?, ctime = ?, mtime = ?");
+        "insert into user_secure_tab set user_name = ?, phone_number = ?, passwd = ?, salt = ?, status = ?, ctime = ?, mtime = ?");
 
-    s1.bind_param(userName, phoneNumber, passwd, int(US_Init), nowT, nowT);
+    s1.bind_param(userName, phoneNumber, storedPasswd, salt, int(US_Init), nowT, nowT);
     if (!s1.execute())
     {
         // txn rolls back on the way out; nothing is left half-written
@@ -122,10 +128,10 @@ bool Dao::GetUserSecureInfo(string userName, UserSecureInfo &usi)
     }
 
     ConnGuard conn(cp_);
-    auto res = conn->query("select user_name, phone_number, passwd, status from user_secure_tab where user_name = \"%s\" limit 1", userName.c_str());
+    auto res = conn->query("select user_name, phone_number, passwd, salt, status from user_secure_tab where user_name = \"%s\" limit 1", userName.c_str());
     if (!res.is_empty())
     {
-        res.fetch(usi.userName, usi.phoneNumber, usi.passwd, usi.status);
+        res.fetch(usi.userName, usi.phoneNumber, usi.passwd, usi.salt, usi.status);
     }
     return !res.is_empty();
 }

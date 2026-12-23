@@ -105,18 +105,19 @@
 
 对 `CommonHeaderReq` 一些说明：
 
-1. 每个请求都会带这个字段。`user_name` 为 16位的 `alphanum`，`token` 是64位，`stamp` 是毫秒级时间戳。
-2. 对注册请求，`token = md5(密码)+md5(验证码)`，实验中为方便测试，`mock` 数据生成的密码和验证码对应手机号中的中间四位和后四位。
-3. 对非注册请求，`token = md5(src+key)+bin2hex(src)`, 其中 `src` 为 `systemType + timestamp` 组成的16位对其的字符串, `key` 为 `user_name`, 其中 `systemType` 定义见 `defs.hpp`，数值不超过8，`timestamp` 为毫秒级13位，这两字段填充16位没问题。即可以通过 `header` 直接校验 `token` 是否有效。在安全等级较高的情况下，由于 `timestamp` 和 `systemType` 等信息都存储在登录信息表中，也可以通过表中字段合成来校验，免去存缓存。
+1. 每个请求都会带这个字段。`user_name` 为 16位的 `alphanum`，`token` 是64位，`stamp` 是秒级时间戳。
+2. 对注册请求，`token = md5(密码)+md5(验证码)`，实验中为方便测试，`mock` 数据生成的密码和验证码对应手机号中的中间四位和后四位。落库时另存每用户随机 `salt`，`passwd = md5(salt + token前32位)`（无盐 md5 的升级，见 docs/issues.md 问题 1）。
+3. 对非注册请求，`token = HMAC-MD5(secret, src) + bin2hex(reverse(src))`，其中 `src` 为 `user_name + systemType + timestamp`，`secret` 即服务端配置 `auth.token_secret`。旧版是 `md5(src + user_name)` —— 密钥是公开用户名，人人可伪造 token；改为服务端密钥的 HMAC（rfc2104，手写于 `utils::hmacMd5`，不引依赖）后，token 只有服务端（`RegisterResp.token`）和持密钥的工具能签发。`src` 里带上 `user_name` 使 token 绑定归属人；`stamp` 须落在 `auth.token_ttl_sec`（默认 24h）内。
 
+对注册请求和登录请求，都会有一个签名校验，这个值为前面定义的所有字段的值转为字符串按序拼接成的长串的 `HMAC-MD5(secret, ·)` 值——没有密钥就无法重新签名，改动任何被签字段都会被抓到。`header` 里面的 `stamp` 一是可以做幂等处理，另外也参与 token 的有效期校验。
 
-对注册请求和登录请求，都会有一个签名校验，这个值为前面定义的所有字段的值转为字符串按序拼接成的长串的 `md5` 值。`header` 里面的 `stamp` 一是可以做幂等处理，另外也可和反解后的 `token` 里面的时间做比较，在安全性高的校验中可能会用到。
+对 `CommonHeaderResp`，`code` 可参考 `defs.hpp` 中的枚举定义，`message` 为枚举值对应的字符串。鉴权失败为 `Auth_Failed`(8)，与请求格式错误（`Invalid_Header_Request`）分开。
 
-对 `CommonHeaderResp`，`code` 可参考 `defs.hpp` 中的枚举定义，`message` 为枚举值对应的字符串。
+登录按 `login_type` 分支（docs/issues.md 问题 1 的 80/20 修复）：`LT_Session` 校验 token（HMAC + 归属 + 有效期）；`LT_Password` 的 `token` 字段携带 `md5(密码)`（线路无明文；重放防护归 TLS），服务端比对 `md5(salt + 该值)`，恒定时间比较；其余类型（如未实现的 `LT_Phone`）明确拒绝，不再一律当作 token 登录。
 
 登录成功后的返回为 `stream` 类型的 `LoginResp`，对 `LoginResp`, `messages` 为 `repeated` 类型，可以有多种类型的消息推送，这里做了个抽象，`msg_type` 为可推送的消息类型（用户信息更新，接收广播信息，朋友圈更新，联系人更新，在另一台设备登录后被踢出等），`content` 字段比较灵活，可以是 `JSON` 包体。当然这也是为了实验操作方便。考虑传输效率等，用 `Oneof` 可能会更合适，但这会涉及到每次新增消息类型时逻辑中要添加 `proto` 逻辑适配，相比起来 `JSON` 要方便些。
 
-登录目前只用 `token` 来登录，协议中已定义了 `login_type`，容易扩展，实验中忽略了 `login_type` 的校验，做了签名校验、`token` 有效性校验和用户存在性校验等。
+登录按 `login_type` 分支校验，见上文；`mock` 工具与服务端同读 `confs/server.json`，属于受信侧，可生成合法 token 与签名。
 
 详细 `proto` 设计可见 [./apis/protocol/v1/login.proto](./apis/protocol/v1/login.proto)
 

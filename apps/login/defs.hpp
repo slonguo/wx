@@ -31,7 +31,6 @@ enum MsgType
 enum RespCode
 {
 	OK = 0,
-
 	// for user
 	Invalid_Header_Request,
 
@@ -43,6 +42,12 @@ enum RespCode
 	// for internal server Info
 	Internal_Error_Init,
 	Internal_DB_Error,
+
+	// auth (docs/issues.md issue 1): the credential itself did not verify.
+	// Separate from Invalid_Header_Request (shape/sign) so a client can tell
+	// "re-sign your request" from "wrong password". Appended, never inserted:
+	// these numbers are on the wire and pinned by tests.
+	Auth_Failed,
 
 	// for admin operations
 	Admin_Cmd_Init,
@@ -104,7 +109,13 @@ struct UserSecureInfo
 {
 	string userName;
 	string phoneNumber;
+	// salted storage (docs/issues.md issue 1): passwd holds
+	// md5(salt + clientHash), where clientHash is the md5(password) the
+	// register/login request carries in its token field. MD5 itself is
+	// honestly weak for passwords - the issue entry keeps that caveat;
+	// bcrypt/argon2 would be the dependency this POC does not take.
 	string passwd;
+	string salt;
 	uint status;
 };
 

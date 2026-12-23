@@ -20,17 +20,51 @@ using std::istringstream;
 
 using joyee::md5;
 
-static const size_t kPadSize = 16;
 static const size_t kMd5Size = 32;
 
-string encode(string &str, string &key)
+// rfc2104: the MD5 block size is 64 bytes; longer keys are hashed first,
+// shorter ones zero-padded. The inner digest is the *raw* 16 bytes (joyee's
+// md5 returns hex, so hex2bin converts it back) - making the construction
+// byte-for-byte standard HMAC-MD5, testable against the rfc2104 vectors.
+string hmacMd5(const string &key, const string &msg)
 {
-    pad2right(str, kPadSize, ' ');
-    pad2left(key, kPadSize, ' ');
-    return md5(str + key) + bin2hex(string(str.rbegin(), str.rend()));
+    string k = key.size() > 64 ? hex2bin(md5(key)) : key;
+    k.resize(64, '\0');
+
+    string ipad(64, '\0'), opad(64, '\0');
+    for (size_t i = 0; i < 64; ++i)
+    {
+        ipad[i] = static_cast<char>(static_cast<unsigned char>(k[i]) ^ 0x36);
+        opad[i] = static_cast<char>(static_cast<unsigned char>(k[i]) ^ 0x5c);
+    }
+    return md5(opad + hex2bin(md5(ipad + msg)));
 }
 
-bool decode(const string &str, string &key, string &dest)
+bool constantTimeEquals(const string &a, const string &b)
+{
+    if (a.size() != b.size())
+    {
+        return false;
+    }
+    unsigned char diff = 0;
+    for (size_t i = 0; i < a.size(); ++i)
+    {
+        diff |= static_cast<unsigned char>(a[i]) ^ static_cast<unsigned char>(b[i]);
+    }
+    return diff == 0;
+}
+
+// token wire format: mac(32 hex) + bin2hex(reverse(payload)), where mac is
+// HMAC-MD5 over the payload. decode splits it back and re-macs. (The old
+// form was md5(payload + key) - a keyed hash, not a MAC - plus 16-char
+// space padding that only existed to even out lengths for that construction;
+// both are gone, the payload format itself is unchanged.)
+string encode(const string &str, const string &key)
+{
+    return hmacMd5(key, str) + bin2hex(string(str.rbegin(), str.rend()));
+}
+
+bool decode(const string &str, const string &key, string &dest)
 {
     if (str.size() < kMd5Size || str.size() % 2)
     {
@@ -38,21 +72,17 @@ bool decode(const string &str, string &key, string &dest)
     }
     try
     {
-        string md5Str = str.substr(0, kMd5Size);
+        string macStr = str.substr(0, kMd5Size);
         dest = hex2bin(str.substr(kMd5Size, str.size() - kMd5Size));
         std::reverse(dest.begin(), dest.end());
-        pad2left(key, kPadSize, ' ');
-        if (md5(dest + key) != md5Str)
-            return false;
-        rtrim(dest, ' ');
-        return true;
+        // constant-time: the mac is the secret here, its comparison must
+        // not be a prefix oracle
+        return constantTimeEquals(hmacMd5(key, dest), macStr);
     }
     catch (...)
     {
         return false;
     }
-
-    return false;
 }
 
 // pad on the left: padding chars are inserted at the front

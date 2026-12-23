@@ -57,6 +57,21 @@ struct AdminConfig
 void to_json(json &j, const AdminConfig &ac);
 void from_json(const json &j, AdminConfig &ac);
 
+// token/sign secret and token lifetime (docs/issues.md issue 1). Both
+// optional in server.json: the defaults are the loud placeholder and a
+// day-long TTL, and the server WARNs at startup while the placeholder is
+// in use.
+struct AuthConfig
+{
+    // empty means "not configured": BasicSession falls back to its loud
+    // placeholder and the server WARNs at startup
+    string token_secret;
+    uint64_t token_ttl_sec = 86400;
+};
+
+void to_json(json &j, const AuthConfig &ac);
+void from_json(const json &j, AuthConfig &ac);
+
 // see loguru.hpp for enumeration definitions
 struct LogConfig
 {
@@ -73,6 +88,7 @@ struct LoginConfig
 {
     SvrConfig svr;
     AdminConfig admin;
+    AuthConfig auth;
     DBConfig db;
     LogConfig log;
 };
@@ -157,6 +173,12 @@ public:
     {
         shared_lock<shared_mutex> lock(mutex_);
         return lc_.admin.kick_mode;
+    }
+
+    AuthConfig GetAuth()
+    {
+        shared_lock<shared_mutex> lock(mutex_);
+        return lc_.auth;
     }
 
     // Takes the raw int, not a KickMode: the value arrives as an int from

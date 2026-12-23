@@ -19,8 +19,22 @@ using std::set;
 using std::string;
 using std::vector;
 
-string encode(string &str, string &key);
-bool decode(const string &str, string &key, string &dest);
+string encode(const string &str, const string &key);
+bool decode(const string &str, const string &key, string &dest);
+
+// rfc2104 HMAC with MD5 as the inner hash. The repo has no crypto library
+// to link (and the POC rule is no new dependencies), but joyee's md5 is a
+// plain H(key) one-liner: md5(payload + key) is not a MAC a reviewer should
+// sign off on, so tokens and request signatures use the proper
+// H(opad || H(ipad || msg)) construction on top of it instead. (MD5 itself
+// stays - swapping the primitive is the dependency-level decision this
+// round deliberately does not make; docs/issues.md issue 1 keeps the
+// remaining caveat honest.)
+string hmacMd5(const string &key, const string &msg);
+
+// Compare two digests without the comparison time leaking where the first
+// differing byte is. Fixed-width hex digests only (length is not secret).
+bool constantTimeEquals(const string &a, const string &b);
 void pad2right(string &str, const size_t num, const char c = ' ');
 void pad2left(string &str, const size_t num, const char c = ' ');
 void rtrim(string &str, const char c = ' ');

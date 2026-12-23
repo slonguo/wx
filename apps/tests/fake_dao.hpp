@@ -12,6 +12,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "apps/3rd/md5.hpp"
+
 #include "apps/login/dao_iface.hpp"
 #include "apps/utils/strings.hpp"
 
@@ -69,13 +71,16 @@ public:
         }
 
         const string userName = req->header().user_name();
-        // same (unspeakably bad, but current) source as the MySQL Dao
-        const string passwd = req->header().token().substr(0, 32);
+        // same source as the MySQL Dao: the register token field carries
+        // md5(password); stored salted the same way. The salt is derived
+        // from the user name so assertions stay deterministic.
+        const string clientHash = req->header().token().substr(0, 32);
 
         UserSecureInfo usi;
         usi.userName = userName;
         usi.phoneNumber = req->phone_number();
-        usi.passwd = passwd;
+        usi.salt = joyee::md5("salt-" + userName);
+        usi.passwd = joyee::md5(usi.salt + clientHash);
         usi.status = US_Init;
         secure_[userName] = usi;
 

@@ -60,14 +60,22 @@ TEST_F(LoginServiceTest, RegisterStoresTheUserAndHandsBackAUsableToken)
     const auto secure = dao_->secureOf("alex");
     ASSERT_TRUE(secure.has_value());
     EXPECT_EQ("15512345678", secure->phoneNumber);
-    // the "password" is the first 32 chars of the register token (issue 1);
-    // pinned so the fix for that changes this line deliberately
+    // the "password" is the first 32 chars of the register token, stored
+    // salted: md5(salt + clientHash) - not the clientHash itself, not an
+    // unsalted md5 of it (docs/issues.md issue 1)
     EXPECT_EQ(32u, secure->passwd.size());
+    EXPECT_FALSE(secure->salt.empty());
+    EXPECT_NE(secure->passwd, joyee::md5(regToken("alex").substr(0, 32)));
+    EXPECT_EQ(secure->passwd, joyee::md5(secure->salt + regToken("alex").substr(0, 32)));
 
-    // the returned token must validate against the user it was issued for
+    // the returned token must validate against the user it was issued for,
+    // under the server secret - and only for that user
     string dest;
-    EXPECT_TRUE(BasicSession::Instance().decodeSession(resp.token(), "alex", dest));
-    EXPECT_FALSE(BasicSession::Instance().decodeSession(resp.token(), "bob", dest));
+    EXPECT_TRUE(BasicSession::Instance().decodeSession(
+        resp.token(), BasicSession::Instance().Secret(), dest));
+    EXPECT_TRUE(BasicSession::Instance().ValidToken(resp.token(), "alex", utils::NowSec()));
+    EXPECT_FALSE(BasicSession::Instance().ValidToken(resp.token(), "bob", utils::NowSec()));
+    EXPECT_TRUE(dest.rfind("alex", 0) == 0) << dest;
 }
 
 TEST_F(LoginServiceTest, RegisterRejectsATamperedSignature)
@@ -298,14 +306,112 @@ TEST_F(LoginServiceTest, LoginWithAForeignTokenIsRejected)
     registerUser("alex", "15512345678");
     registerUser("bob", "15512340000");
 
-    // a token minted for bob, presented as alex
+    // a token minted for bob, presented as alex: the token is bound to the
+    // user it was issued for; a *stolen* bob token still works for bob -
+    // revocation is session shutdown, out of scope here
     const string bobsToken = BasicSession::Instance().genToken("bob", ST_Android);
     auto &stream = login(makeLoginReq("alex", ST_Android, /*signOk=*/true, bobsToken));
 
     LoginResp resp;
     ASSERT_TRUE(stream.Read(resp));
+    EXPECT_EQ(RespCode::Auth_Failed, codeOf(resp));
+    EXPECT_EQ(0, dao_->callCount("AddLoginInfo"));
+}
+
+TEST_F(LoginServiceTest, ATokenForgedWithTheOldUserNameKeyIsRejected)
+{
+    // The headline regression for docs/issues.md issue 1. The token used to
+    // be md5(payload + user_name) with the payload in the clear, so knowing
+    // a user name was knowing the key. Replay that exact forgery: it must
+    // now come back Auth_Failed and never touch login_tab.
+    registerUser("alex", "15512345678");
+
+    const string oldSchemeToken =
+        utils::encode("alex" + std::to_string(int(ST_Android)) + std::to_string(utils::NowMilliSec()),
+                      "alex");
+    auto &stream = login(makeLoginReq("alex", ST_Android, /*signOk=*/true, oldSchemeToken));
+
+    LoginResp resp;
+    ASSERT_TRUE(stream.Read(resp));
+    EXPECT_EQ(RespCode::Auth_Failed, codeOf(resp));
+    EXPECT_EQ(0, dao_->callCount("AddLoginInfo"));
+    EXPECT_EQ(0u, streamCount());
+}
+
+TEST_F(LoginServiceTest, PasswordLoginAcceptsTheRegisteredPassword)
+{
+    registerUser("alex", "15512345678");
+
+    // LT_Password carries md5(password) in the token field; the account's
+    // value is what registerUser registered (regToken)
+    auto &stream = login(makeLoginReq("alex", ST_Android, /*signOk=*/true, regToken("alex"),
+                                      LT_Password));
+
+    LoginResp resp;
+    ASSERT_TRUE(stream.Read(resp));
+    EXPECT_EQ(RespCode::OK, codeOf(resp));
+    EXPECT_GE(dao_->callCount("AddLoginInfo"), 1);
+}
+
+TEST_F(LoginServiceTest, PasswordLoginRejectsTheWrongPassword)
+{
+    registerUser("alex", "15512345678");
+
+    // honestly signed, wrong credential: Auth_Failed, no session, no row
+    auto &stream = login(makeLoginReq("alex", ST_Android, /*signOk=*/true,
+                                      joyee::md5("not-the-password"), LT_Password));
+
+    LoginResp resp;
+    ASSERT_TRUE(stream.Read(resp));
+    EXPECT_EQ(RespCode::Auth_Failed, codeOf(resp));
+    EXPECT_EQ(0, dao_->callCount("AddLoginInfo"));
+    EXPECT_EQ(0u, streamCount());
+}
+
+TEST_F(LoginServiceTest, UnsupportedLoginTypeIsRefusedNotTreatedAsSession)
+{
+    registerUser("alex", "15512345678");
+
+    // The old code authenticated *every* login_type through the token path;
+    // LT_Phone (unimplemented) must be refused, not silently accepted
+    auto &stream = login(makeLoginReq("alex", ST_Android, /*signOk=*/true, "", LT_Phone));
+
+    LoginResp resp;
+    ASSERT_TRUE(stream.Read(resp));
     EXPECT_EQ(RespCode::Invalid_Header_Request, codeOf(resp));
     EXPECT_EQ(0, dao_->callCount("AddLoginInfo"));
+}
+
+TEST_F(LoginServiceTest, ExpiredTokenIsRejected)
+{
+    registerUser("alex", "15512345678");
+
+    // shrink the TTL for one request, then restore it (same singleton the
+    // server checks against - in-process test)
+    auto &session = BasicSession::Instance();
+    const string secret = session.Secret();
+    const uint64_t savedTtl = session.TtlSec();
+    session.Init(secret, 3);
+    struct Restore
+    {
+        BasicSession *s;
+        string secret;
+        uint64_t ttl;
+        ~Restore() { s->Init(secret, ttl); }
+    } restore{&session, secret, savedTtl};
+
+    auto &stale = login(makeLoginReq("alex", ST_Android, true, "", LT_Session, /*stampAgeSec=*/10));
+    LoginResp resp;
+    ASSERT_TRUE(stale.Read(resp));
+    EXPECT_EQ(RespCode::Auth_Failed, codeOf(resp));
+    EXPECT_EQ(0, dao_->callCount("AddLoginInfo"));
+
+    // a fresh request still works under the same short TTL (the TTL, not
+    // the setup, is what rejected the stale one)
+    auto &fresh = login(makeLoginReq("alex"));
+    LoginResp ok;
+    ASSERT_TRUE(fresh.Read(ok));
+    EXPECT_EQ(RespCode::OK, codeOf(ok));
 }
 
 TEST_F(LoginServiceTest, LoginReportsInternalDbErrorWhenTheRowInsertFails)

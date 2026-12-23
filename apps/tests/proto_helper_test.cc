@@ -26,16 +26,19 @@ using google::protobuf::util::JsonParseOptions;
 namespace
 {
 
-// the client side of the signature: md5 over the concatenated public fields
+// the client side of the signature: HMAC over the concatenated public
+// fields. The tests stand on the trusted side - they hold the auth secret,
+// which is exactly what an attacker no longer has (docs/issues.md issue 1)
 string registerSign(const RegisterReq &req)
 {
-    return joyee::md5(toString(req.header()) + req.phone_number() + toString(req.device_info()));
+    return BasicSession::Instance().Sign(
+        toString(req.header()) + req.phone_number() + toString(req.device_info()));
 }
 
 string loginSign(const LoginReq &req)
 {
-    return joyee::md5(toString(req.header()) + std::to_string(req.login_type()) +
-                      toString(req.device_info()));
+    return BasicSession::Instance().Sign(toString(req.header()) + std::to_string(req.login_type()) +
+                                         toString(req.device_info()));
 }
 
 void fillDevice(DeviceInfo *device, uint32_t sysType = ST_Android)
@@ -107,10 +110,11 @@ TEST(ProtoHelperTest, ToStringMatchesTheSignedFieldLayout)
     *req.mutable_header() = makeHeader("alex", "abc123");
     req.set_phone_number("15512345678");
     fillDevice(req.mutable_device_info(), ST_Android);
-    req.set_sign(joyee::md5(req.header().user_name() + req.header().token() +
-                             std::to_string(req.header().stamp()) + req.phone_number() +
-                             std::to_string(int(ST_Android)) + std::to_string(int(DT_Apple_Init + 7)) +
-                             std::to_string(int(CT_Google_Play)) + "pixel" + "device-id-0123456789"));
+    req.set_sign(BasicSession::Instance().Sign(
+        req.header().user_name() + req.header().token() +
+        std::to_string(req.header().stamp()) + req.phone_number() +
+        std::to_string(int(ST_Android)) + std::to_string(int(DT_Apple_Init + 7)) +
+        std::to_string(int(CT_Google_Play)) + "pixel" + "device-id-0123456789"));
     EXPECT_TRUE(validRegisterReq(&req));
 }
 
@@ -152,15 +156,20 @@ TEST(SessionTest, TokenRoundTripsThroughDecodeSession)
     const uint64_t stamp = 1589932232432ULL;
     const string token = BasicSession::Instance().genToken("alex", ST_Android, stamp);
 
+    // decoding needs the server secret - the user name used to be the key
     string dest;
-    ASSERT_TRUE(BasicSession::Instance().decodeSession(token, "alex", dest));
-    EXPECT_EQ(std::to_string(int(ST_Android)) + std::to_string(stamp), dest);
+    ASSERT_TRUE(BasicSession::Instance().decodeSession(
+        token, BasicSession::Instance().Secret(), dest));
+    EXPECT_EQ("alex" + std::to_string(int(ST_Android)) + std::to_string(stamp), dest);
 }
 
 TEST(SessionTest, DecodeSessionFailsForAnotherUser)
 {
+    // the user name is no longer the key, so decoding under any user name
+    // fails - here explicitly for the victim's own name, which used to work
     const string token = BasicSession::Instance().genToken("alex", ST_Android, 1589932232432ULL);
     string dest;
+    EXPECT_FALSE(BasicSession::Instance().decodeSession(token, "alex", dest));
     EXPECT_FALSE(BasicSession::Instance().decodeSession(token, "bob", dest));
 }
 
@@ -186,7 +195,9 @@ TEST(ProtoHelperTest, ValidHeaderReqAcceptsAServerMintedToken)
 
     string dest;
     ASSERT_TRUE(validHeaderReq(header, dest));
-    EXPECT_EQ(std::to_string(int(ST_PC)) + "1589932232432", dest);
+    // the payload carries the user name too - the token belongs to whom it
+    // was issued to, it is not a bearer credential
+    EXPECT_EQ("alex" + std::to_string(int(ST_PC)) + "1589932232432", dest);
 }
 
 TEST(ProtoHelperTest, ValidHeaderReqRejectsForeignAndForgedTokens)
@@ -213,44 +224,56 @@ TEST(ProtoHelperTest, ValidLoginReqRejectsTampering)
     req.set_sign(bad);
     EXPECT_FALSE(validLoginReq(&req));
 
-    // sign valid, token not
+    // sign valid, token not: token verification no longer lives in
+    // validLoginReq (doLogin branches it per login_type), so the honestly
+    // signed request passes here and the token fails on its own gate
     req = makeLoginReq("alex");
     *req.mutable_header() = makeHeader("alex", "garbage-token");
     req.set_sign(loginSign(req)); // re-signed, so only the token can fail it
-    EXPECT_FALSE(validLoginReq(&req));
+    EXPECT_TRUE(validLoginReq(&req));
+    string dest;
+    EXPECT_FALSE(validHeaderReq(req.header(), dest));
 
-    // bob's token presented as alex: the token decodes under bob's key only
+    // bob's token presented under alex: sign covers these exact bytes (the
+    // attacker with the secret can sign anything), but the token payload is
+    // bound to bob
     req = makeLoginReq("alex");
     *req.mutable_header() = makeHeader("alex", BasicSession::Instance().genToken("bob", ST_Android));
     req.set_sign(loginSign(req));
-    EXPECT_FALSE(validLoginReq(&req));
+    EXPECT_TRUE(validLoginReq(&req));
+    EXPECT_FALSE(validHeaderReq(req.header(), dest));
 
     // ... and bob really can use it (sanity check on the case above)
     req = makeLoginReq("bob");
     *req.mutable_header() = makeHeader("bob", BasicSession::Instance().genToken("bob", ST_Android));
     req.set_sign(loginSign(req));
-    EXPECT_TRUE(validLoginReq(&req));
+    EXPECT_TRUE(validHeaderReq(req.header(), dest));
 }
 
-TEST(ProtoHelperTest, ISSUE1_ATokenCanBeForgedWithNothingButTheUserName)
+TEST(ProtoHelperTest, ATokenCannotBeForgedWithNothingButTheUserName)
 {
-    // Not an assertion we are proud of. No secret enters a token
-    // (src = systemType + timestamp, key = the public user name), so anyone
-    // who knows a user name can mint a token validLoginReq accepts for an
-    // arbitrary timestamp - i.e. impersonate that user. The test pins today's
-    // behaviour on purpose so that fixing docs/issues.md issue 1 shows up as
-    // THIS test failing; invert it (EXPECT_FALSE) when real authentication
-    // and a server-side secret land.
+    // The inverted pin of docs/issues.md issue 1. The token used to be
+    // md5(payload + user_name) - public information on both sides - and
+    // this test deliberately asserted the forgery was ACCEPTED, so that
+    // fixing issue 1 would show up here. Fixed 2026-12-22: tokens are keyed
+    // with the server secret, so the best an attacker holding nothing but
+    // the user name can do is reproduce the old scheme - and that token is
+    // now refused.
     const string victim = "victim";
-    const string forged = BasicSession::Instance().genToken(victim, ST_iOS, 1589932232432ULL);
+    const string attackerToken =
+        utils::encode(victim + std::to_string(int(ST_iOS)) + "1589932232432", victim);
+
+    CommonHeaderReq header = makeHeader(victim, attackerToken);
+    string dest;
+    EXPECT_FALSE(validHeaderReq(header, dest));
 
     LoginReq req;
-    *req.mutable_header() = makeHeader(victim, forged);
-    req.set_login_type(LT_Password);
+    *req.mutable_header() = header;
+    req.set_login_type(LT_Session);
     fillDevice(req.mutable_device_info(), ST_iOS);
     req.set_sign(loginSign(req));
-
-    EXPECT_TRUE(validLoginReq(&req));
+    EXPECT_TRUE(validLoginReq(&req)); // the sign is honest - the token is the forgery
+    // (the service refuses it with Auth_Failed; see login_service_test)
 }
 
 TEST(ProtoHelperTest, MockRegisterDataIsAcceptedByTheServerSideChecks)
