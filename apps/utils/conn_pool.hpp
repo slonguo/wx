@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <set>
 #include <utility>
 #include <chrono>
@@ -27,6 +28,7 @@ using std::deque;
 using std::function;
 using std::make_shared;
 using std::mutex;
+using std::owner_less;
 using std::scoped_lock;
 using std::set;
 using std::shared_ptr;
@@ -71,6 +73,10 @@ class ResourcePool
 public:
     using value_type = Resource;
     using factory_type = function<Resource()>;
+    // borrowed_ tracks weak references: "the borrower is gone" then means
+    // expired() - a fact about the handle - instead of the use_count()==1
+    // guess about who else might still hold it (docs/issues.md leftover)
+    using weak_type = typename Resource::weak_type;
 
     // how long get() waits for a resource to be returned before giving up
     static constexpr std::chrono::seconds kAcquireTimeout{2};
@@ -208,17 +214,28 @@ public:
     {
         {
             scoped_lock<mutex> lock(mutex_);
+            // erase-first doubles as the ownership check: a resource the
+            // pool never handed out (or handed out twice by a double
+            // release) must not be pushed into pool_ - that would
+            // manufacture a second live copy of one connection
+            if (borrowed_.erase(resource) == 0)
+            {
+                LOG_F(WARNING, "release of a resource this pool never handed out; ignored");
+                return;
+            }
             pool_.push_back(resource);
-            borrowed_.erase(resource);
         }
         cv_.notify_all();
     }
 
     // Both numbers under one lock, so `inspect` cannot report a snapshot that
-    // never existed (an idle slot mid-handover)
+    // never existed (an idle slot mid-handover). Borrowers that vanished
+    // without releasing are not counted: their weak entries are pruned here
+    // (the salvage path recovers the slots themselves).
     std::pair<size_t, size_t> counts()
     {
         scoped_lock<mutex> lock(mutex_);
+        pruneExpiredLocked();
         return {pool_.size(), borrowed_.size()};
     }
 
@@ -236,6 +253,25 @@ protected:
     }
 
 private:
+    // Drop the tracking entries whose borrowers died without releasing.
+    // An expired weak_ptr means the last shared_ptr is gone, so the
+    // resource itself is already destructed - there is no connection left
+    // to hand out, only a slot to account for. Caller holds mutex_.
+    void pruneExpiredLocked()
+    {
+        for (auto it = borrowed_.begin(); it != borrowed_.end();)
+        {
+            if (it->expired())
+            {
+                it = borrowed_.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
+    }
+
     // Take back a borrowed resource that nobody holds any more: a borrower
     // that died without releasing it used to drain the pool permanently.
     // Caller holds mutex_.
@@ -243,32 +279,25 @@ private:
     {
         for (auto it = borrowed_.begin(); it != borrowed_.end(); ++it)
         {
-            // seems redundant. in normal cases this won't be executed
-            // unique() is to be deprecated in c++ 20, use use_count
-            // https://zh.cppreference.com/w/cpp/memory/shared_ptr/use_count
-            if (it->use_count() != 1)
+            if (!it->expired())
             {
-                continue;
+                continue; // someone still holds it: never steal that
             }
 
-            LOG_F(INFO, "use_count=1 for pointer");
-            if (*it->get())
-            {
-                // still usable: it goes straight back out, and stays in
-                // borrowed_ because the caller is now its borrower
-                return *it;
-            }
-
-            // dead connection: replace it so the next borrower does not keep
-            // being handed a broken one
+            // The borrower vanished without releasing: its last reference
+            // is gone, so the connection is already destructed (the pool
+            // keeps no strong reference on purpose - it would only extend
+            // the corpse's life). Recreate the slot; one per acquire, the
+            // refill below can bring back the rest.
+            LOG_F(INFO, "the borrower of a pooled resource vanished without releasing it");
+            borrowed_.erase(it);
             try
             {
                 Resource replacement = make();
-                if (!replacement || !*replacement)
+                if (!replacement || !static_cast<bool>(*replacement))
                 {
                     throw ConnectionAllocationFail();
                 }
-                borrowed_.erase(it);
                 borrowed_.insert(replacement);
                 return replacement;
             }
@@ -277,7 +306,7 @@ private:
                 // flattened to ConnectionPoolFull because that is what the
                 // caller can act on, but the two failures are different
                 // problems and the log keeps them apart
-                LOG_F(ERROR, "could not replace a dead resource: %s", e.what());
+                LOG_F(ERROR, "could not replace a lost resource: %s", e.what());
                 throw ConnectionPoolFull();
             }
         }
@@ -325,7 +354,10 @@ private:
 protected:
     factory_type factory_;
     deque<Resource> pool_;
-    set<Resource> borrowed_;
+    // weak on purpose: an expired entry *is* "the borrower vanished", no
+    // reference counting to guess with; pruneExpiredLocked()/salvageLocked()
+    // recover the slots
+    set<weak_type, owner_less<weak_type>> borrowed_;
     size_t capacity_ = 0; // what populate() last aimed for; refill target
     mutex mutex_;
     condition_variable cv_;

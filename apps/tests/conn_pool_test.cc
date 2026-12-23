@@ -84,8 +84,9 @@ public:
     // the server is unreachable
     void setCreatesAlive(bool alive) { createsAlive_.store(alive); }
 
-    // A checked-out handle whose borrower has died: borrowed_ is its only
-    // owner, which is the situation salvageLocked exists for.
+    // A checked-out handle whose borrower dies without releasing it: the
+    // pool's weak tracking entry expires, which is the situation
+    // salvageLocked exists for.
     void strandOne()
     {
         Conn lost = get();
@@ -202,19 +203,41 @@ TEST(ConnPoolTest, GetBlocksUntilAnotherThreadReleases)
 TEST(ConnPoolTest, AStrandedSlotIsSalvagedInsteadOfBlockingForever)
 {
     // The borrower of one connection died without releasing it. The other is
-    // still legitimately borrowed, so its use_count is 2 and it must not be
+    // still legitimately held, so its weak entry is alive and it must not be
     // handed out from under its owner.
     TestPool pool(2);
     Conn live = pool.get();
     const int liveId = live->id;
     pool.strandOne();
-    ASSERT_EQ(2u, pool.counts().second);
-    ASSERT_TRUE(pool.stranded().lock() != nullptr);
+    // the pool keeps no strong reference on purpose: the abandoned
+    // connection dies with its borrower instead of lingering on the DB
+    // server until somebody salvages it
+    ASSERT_TRUE(pool.stranded().expired());
+    ASSERT_EQ(1u, pool.counts().second) << "the vanished borrower is still counted";
+    const int createdBefore = pool.created();
 
     Conn salvaged = pool.get(); // nothing idle: this goes down the salvage path
     ASSERT_TRUE(salvaged != nullptr);
     EXPECT_NE(liveId, salvaged->id) << "the connection still in use was stolen";
-    EXPECT_EQ(pool.stranded().lock(), salvaged) << "the stranded slot was not recovered";
+    EXPECT_TRUE(bool(*salvaged));
+    EXPECT_EQ(createdBefore + 1, pool.created()) << "the lost slot was not recreated";
+}
+
+TEST(ConnPoolTest, ADoubleReleaseDoesNotMintASecondCopy)
+{
+    // release() erases from borrowed_ first, and a miss means "this pool
+    // never handed that out" - pushing it anyway would manufacture a second
+    // live handle on one connection (the contention test's claim() oracle
+    // is what such a bug trips)
+    TestPool pool(1);
+    Conn first = pool.get();
+    pool.release(first);
+    pool.release(first); // a double release must be ignored, not believed
+    EXPECT_EQ(std::make_pair(size_t(1), size_t(0)), pool.counts());
+
+    Conn again = pool.get();
+    EXPECT_EQ(first->id, again->id);
+    EXPECT_THROW(pool.get(), ConnectionPoolFull); // no ghost second copy
 }
 
 TEST(ConnPoolTest, ADeadStrandedConnectionIsReplacedWithAFreshOne)
@@ -306,7 +329,9 @@ TEST(ConnPoolTest, GuardReleasesTheConnectionAtScopeExit)
         EXPECT_TRUE(bool(*guard));
         EXPECT_EQ(0u, pool.counts().first);
         EXPECT_EQ(1u, pool.counts().second);
-        EXPECT_EQ(2L, guard.handle().use_count()) << "the pool's borrowed_ set and the guard, and nothing else";
+        // the guard is the sole owner - borrowed_ tracks weakly, so the
+        // pool holding a strong reference is exactly what it must NOT do
+        EXPECT_EQ(1L, guard.handle().use_count());
     }
     EXPECT_EQ(1u, pool.counts().first);
     EXPECT_EQ(0u, pool.counts().second);
