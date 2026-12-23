@@ -62,7 +62,9 @@ public:
     // startup no session is alive yet, so every open row is by definition
     // orphaned and gets closed with "now". Reports false when the update
     // did not run; closedRows counts what it changed. Best effort - the
-    // server starts regardless.
+    // server starts regardless. **Assumes a single server instance on this
+    // database** (see README extensibility): a second instance starting
+    // would close the first one's live session rows.
     virtual bool ReconcileOrphanedLogins(uint64_t &closedRows) = 0;
 
     // Connection pool picture for the `inspect` admin command. Doubles have
