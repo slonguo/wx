@@ -317,12 +317,23 @@ protected:
         return req;
     }
 
-    static AdminReq makeAdminReq(const string &cmd, const string &f1 = "", const string &f2 = "")
+    static AdminReq makeAdminReq(const string &cmd, const string &f1 = "", const string &f2 = "",
+                                 bool signOk = true, bool withToken = true, uint64_t stampAgeSec = 0)
     {
         AdminReq req;
         req.set_cmd(cmd);
         req.set_f1(f1);
         req.set_f2(f2);
+        // the tests are the trusted admin side: same HMAC the tool computes
+        // (docs/issues.md issue 7). The knobs build the negative cases.
+        const uint64_t stamp = utils::NowSec() - stampAgeSec;
+        req.mutable_header()->set_user_name("admin");
+        req.mutable_header()->set_stamp(stamp);
+        if (withToken)
+        {
+            const string sign = login::adminSign(cmd, f1, f2, stamp);
+            req.mutable_header()->set_token(signOk ? sign : corrupt(sign));
+        }
         return req;
     }
 

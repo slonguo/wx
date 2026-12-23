@@ -457,6 +457,7 @@ cc_binary(
     deps = [
         ":3rd_json",
         ":utils_strings",
+        ":login_proto_helper",
         "//third_party:grpcpp",
         "//apis:loginpb",
     ],

@@ -216,6 +216,32 @@ TEST(ProtoHelperTest, ValidLoginReqAcceptsAGoodRequest)
     EXPECT_TRUE(validLoginReq(&req));
 }
 
+TEST(ProtoHelperTest, ValidAdminReqRoundTripsAndRejectsTampering)
+{
+    const uint64_t stamp = utils::NowSec();
+    AdminReq req;
+    req.set_cmd("config");
+    req.set_f1("show");
+    req.mutable_header()->set_stamp(stamp);
+    req.mutable_header()->set_token(adminSign(req.cmd(), req.f1(), req.f2(), stamp));
+    EXPECT_TRUE(validAdminReq(&req));
+
+    // no signature at all
+    AdminReq bare = req;
+    bare.mutable_header()->clear_token();
+    EXPECT_FALSE(validAdminReq(&bare));
+
+    // signed, then the command swapped
+    AdminReq swapped = req;
+    swapped.set_cmd("broadcast");
+    EXPECT_FALSE(validAdminReq(&swapped));
+
+    // signed under a stale stamp (the singleton TTL is 24h - go out of range)
+    AdminReq stale = req;
+    stale.mutable_header()->set_stamp(stamp - 25 * 3600);
+    EXPECT_FALSE(validAdminReq(&stale));
+}
+
 TEST(ProtoHelperTest, ValidLoginReqRejectsTampering)
 {
     LoginReq req = makeLoginReq("alex");

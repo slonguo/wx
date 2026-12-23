@@ -530,6 +530,17 @@ Status LoginServiceImpl::doAdminOp([[maybe_unused]] ServerContext *ctx, const Ad
 {
     const string jsonP = jsonForLog(*req);
     LOG_F(INFO, "admin request:\n%s", jsonP.c_str());
+
+    // the admin surface was reachable without any credential (docs/issues.md
+    // issue 7); the HMAC over cmd|f1|f2|stamp in header.token gates it with
+    // the same secret as everything else
+    if (!login::validAdminReq(req))
+    {
+        LOG_F(INFO, "admin request refused: bad signature or stale stamp");
+        SetAdminResp(resp, RespCode::Auth_Failed);
+        return Status::OK;
+    }
+
     CommonHeaderResp header;
     SetCommonHeaderResp(header, RespCode::OK);
 

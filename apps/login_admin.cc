@@ -1,11 +1,16 @@
 #include <iostream>
 #include <string>
 #include <vector>
+#include <fstream>
 
 #include <grpcpp/grpcpp.h>
 
 #include "apis/cpp/protocol/v1/login.grpc.pb.h"
+#include "apps/3rd/json.hpp"
+#include "apps/login/proto_helper.hpp"
+#include "apps/login/session.hpp"
 #include "apps/utils/strings.hpp"
+#include "apps/utils/time.hpp"
 
 using std::cout;
 using std::endl;
@@ -35,6 +40,13 @@ public:
         req.set_cmd(cmd);
         req.set_f1(f1);
         req.set_f2(f2);
+        // admin requests are authenticated with an HMAC over cmd|f1|f2|stamp
+        // riding in header.token (docs/issues.md issue 7); this tool is the
+        // trusted side and loaded the same auth.secret the server did
+        const uint64_t stamp = utils::NowSec();
+        req.mutable_header()->set_user_name("admin");
+        req.mutable_header()->set_stamp(stamp);
+        req.mutable_header()->set_token(login::adminSign(cmd, f1, f2, stamp));
 
         AdminResp resp;
         ClientContext ctx;
@@ -93,6 +105,35 @@ string errorPrompt = "Invalid command, letters(a-zA-Z) only. Try `help` for more
 int main(int argc, char **argv)
 {
     string endpoint = (argc > 1) ? argv[1] : defaultAddr;
+
+    // the tool signs admin requests, so it needs the server's auth secret;
+    // same file, same default the smoke test relies on. A missing file
+    // leaves the placeholder - which still matches a server that never got
+    // a secret either, so nothing breaks for the unconfigured POC.
+    {
+        string secret;
+        uint64_t ttl = 86400;
+        std::ifstream cfg(argc > 2 ? argv[2] : "confs/server.json");
+        if (cfg.good())
+        {
+            try
+            {
+                nlohmann::json j;
+                cfg >> j;
+                if (j.contains("auth"))
+                {
+                    secret = j["auth"].value("token_secret", "");
+                    ttl = j["auth"].value("token_ttl_sec", 86400ULL);
+                }
+            }
+            catch (const std::exception &e)
+            {
+                cout << "warning: could not parse admin config: " << e.what() << endl;
+            }
+        }
+        login::BasicSession::Instance().Init(secret, ttl);
+    }
+
     LoginAdmin admin(grpc::CreateChannel(endpoint, grpc::InsecureChannelCredentials()));
     cout << endpoint << endl << _helpPrompt;
 

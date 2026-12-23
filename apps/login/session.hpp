@@ -130,6 +130,16 @@ public:
         return true;
     }
 
+    // freshness alone: a request stamp inside the TTL (|diff| tolerates
+    // modest clock skew). The admin path signs its own fields rather than
+    // carrying a session token, but the replay window is the same knob.
+    bool ValidStamp(uint64_t stampSec) const
+    {
+        const uint64_t now = utils::NowSec();
+        const uint64_t diff = now > stampSec ? now - stampSec : stampSec - now;
+        return diff <= ttlSec_;
+    }
+
 private:
     string secret_{kDefaultAuthSecret};
     uint64_t ttlSec_ = 86400; // 24h, overridable via auth.token_ttl_sec

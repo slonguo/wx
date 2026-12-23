@@ -842,6 +842,70 @@ TEST_F(LoginServiceTest, DaoExceptionsBecomeInternalInsteadOfKillingTheServer)
     EXPECT_TRUE(dao_->hasUser("carol"));
 }
 
+TEST_F(LoginServiceTest, AdminOpWithoutASignatureIsRejected)
+{
+    // the whole admin surface - kick users, rewrite config, broadcast -
+    // used to run on an unauthenticated call (docs/issues.md issue 7)
+    auto resp = call<AdminReq, AdminResp>(
+        [this](grpc::ClientContext *ctx, const AdminReq &req, AdminResp *out) {
+            return stub_->AdminOp(ctx, req, out);
+        },
+        makeAdminReq("config", "show", "", /*signOk=*/true, /*withToken=*/false));
+    EXPECT_EQ(RespCode::Auth_Failed, codeOf(resp));
+    EXPECT_TRUE(resp.result().empty()) << "the handler ran without a signature";
+}
+
+TEST_F(LoginServiceTest, AdminOpRejectsArgumentsSwappedAfterSigning)
+{
+    AdminReq req = makeAdminReq("config", "set", "{\"kick_mode\":2}");
+    req.set_f2("{\"kick_mode\":1}"); // signed for kick_mode 2, sent as 1
+    auto resp = call<AdminReq, AdminResp>(
+        [this](grpc::ClientContext *ctx, const AdminReq &req2, AdminResp *out) {
+            return stub_->AdminOp(ctx, req2, out);
+        },
+        req);
+    EXPECT_EQ(RespCode::Auth_Failed, codeOf(resp));
+
+    // the command itself is covered too
+    AdminReq cmdSwap = makeAdminReq("broadcast", "hello");
+    cmdSwap.set_cmd("config"); // signed as broadcast, sent as config
+    auto resp2 = call<AdminReq, AdminResp>(
+        [this](grpc::ClientContext *ctx, const AdminReq &req2, AdminResp *out) {
+            return stub_->AdminOp(ctx, req2, out);
+        },
+        cmdSwap);
+    EXPECT_EQ(RespCode::Auth_Failed, codeOf(resp2));
+}
+
+TEST_F(LoginServiceTest, AdminOpRejectsAStaleStamp)
+{
+    auto &session = BasicSession::Instance();
+    const string secret = session.Secret();
+    const uint64_t savedTtl = session.TtlSec();
+    session.Init(secret, 3);
+    struct Restore
+    {
+        BasicSession *s;
+        string secret;
+        uint64_t ttl;
+        ~Restore() { s->Init(secret, ttl); }
+    } restore{&session, secret, savedTtl};
+
+    auto stale = call<AdminReq, AdminResp>(
+        [this](grpc::ClientContext *ctx, const AdminReq &req, AdminResp *out) {
+            return stub_->AdminOp(ctx, req, out);
+        },
+        makeAdminReq("config", "show", "", true, true, /*stampAgeSec=*/10));
+    EXPECT_EQ(RespCode::Auth_Failed, codeOf(stale));
+
+    auto fresh = call<AdminReq, AdminResp>(
+        [this](grpc::ClientContext *ctx, const AdminReq &req, AdminResp *out) {
+            return stub_->AdminOp(ctx, req, out);
+        },
+        makeAdminReq("config", "show"));
+    EXPECT_EQ(RespCode::OK, codeOf(fresh));
+}
+
 TEST_F(LoginServiceTest, AdminOpRejectsUnknownCommands)
 {
     auto resp = call<AdminReq, AdminResp>(

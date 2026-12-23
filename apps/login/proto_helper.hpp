@@ -11,6 +11,7 @@ namespace login
 using std::string;
 
 using nlohmann::json;
+using protocol::login::v1::AdminReq;
 using protocol::login::v1::BasicInfoItem;
 using protocol::login::v1::CommonHeaderReq;
 using protocol::login::v1::CommonHeaderResp;
@@ -43,6 +44,14 @@ bool validHeaderReq(const CommonHeaderReq &req, string &);
 bool validRegisterFields(const RegisterReq *req);
 bool validRegisterReq(const RegisterReq *req);
 bool validLoginReq(const LoginReq *req);
+
+// AdminOp authentication (docs/issues.md issue 7): AdminReq has no sign
+// field and no session semantics, so the HMAC rides in header.token over
+// cmd|f1|f2|stamp, and header.stamp must be inside the token TTL. The
+// layout lives in one function pair so the admin tool (the trusted side)
+// and the server cannot drift apart.
+string adminSign(const string &cmd, const string &f1, const string &f2, uint64_t stamp);
+bool validAdminReq(const AdminReq *req);
 
 } // namespace login
 

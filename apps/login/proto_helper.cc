@@ -191,4 +191,20 @@ bool validLoginReq(const LoginReq *req)
         toString(req->header()) + ts(req->login_type()) + toString(req->device_info()), req->sign());
 }
 
+string adminSign(const string &cmd, const string &f1, const string &f2, uint64_t stamp)
+{
+    return BasicSession::Instance().Sign(cmd + f1 + f2 + ts(stamp));
+}
+
+bool validAdminReq(const AdminReq *req)
+{
+    // the admin surface can kick users, rewrite config and broadcast - it
+    // now requires the same server secret as everything else; an
+    // unauthenticated stranger can no longer even flip kick_mode
+    const uint64_t stamp = req->header().stamp();
+    return BasicSession::Instance().ValidSign(
+               req->cmd() + req->f1() + req->f2() + ts(stamp), req->header().token()) &&
+           BasicSession::Instance().ValidStamp(stamp);
+}
+
 } // namespace login
