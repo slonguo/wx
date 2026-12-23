@@ -10,7 +10,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <future>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -87,7 +90,7 @@ public:
 
     // A checked-out handle whose borrower dies without releasing it: the
     // pool's weak tracking entry expires, which is the situation
-    // salvageLocked exists for.
+    // salvage exists for.
     void strandOne()
     {
         Conn lost = get();
@@ -328,6 +331,60 @@ TEST(ConnPoolTest, DeadAtAcquireWithTheDatabaseDownTimesOutInsteadOfHandingItOut
     EXPECT_THROW(pool.get(), ConnectionPoolFull);
     EXPECT_THROW(pool.get(), ConnectionPoolFull); // again: no accumulation
     EXPECT_EQ(std::make_pair(size_t(0), size_t(0)), pool.counts());
+}
+
+TEST(ConnPoolTest, SalvageDoesNotHoldThePoolMutexWhileCallingTheFactory)
+{
+    // Opening a connection must not freeze the rest of the pool: counts()
+    // and release() must keep working while the factory is stuck in a connect
+    // attempt. salvageLocked() used to call the factory under mutex_, so a
+    // slow database parked every observer and every other borrower behind it.
+    std::atomic<int> calls{0};
+    std::atomic<bool> factoryEntered{false};
+    std::mutex gateMutex;
+    std::condition_variable gate;
+    bool release = false;
+    Pool pool([&] {
+        if (++calls == 1)
+        {
+            return make_shared<FakeConn>(1, true); // populate()
+        }
+        factoryEntered = true;
+        std::unique_lock<std::mutex> lock(gateMutex);
+        gate.wait_for(lock, std::chrono::seconds(2), [&] { return release; });
+        return make_shared<FakeConn>(2, true); // salvage refill
+    });
+    pool.SetAcquireTimeout(milliseconds(30));
+    ASSERT_TRUE(pool.populate(1));
+
+    // strand the only connection so the next get() has to salvage
+    {
+        Conn lost = pool.get();
+        lost.reset();
+    }
+
+    auto acquire = std::async(std::launch::async, [&] { return pool.get(); });
+    const auto waitUntil = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!factoryEntered.load() && std::chrono::steady_clock::now() < waitUntil)
+    {
+        std::this_thread::sleep_for(kUnit);
+    }
+    ASSERT_TRUE(factoryEntered.load());
+
+    auto counts = std::async(std::launch::async, [&] { return pool.counts(); });
+    const bool countsReturned = counts.wait_for(milliseconds(500)) == std::future_status::ready;
+    EXPECT_TRUE(countsReturned) << "the pool mutex was held across the factory call";
+
+    {
+        std::lock_guard<std::mutex> lock(gateMutex);
+        release = true;
+    }
+    gate.notify_all();
+    Conn acquired = acquire.get();
+    counts.get(); // let a blocked counts() finish even when the assertion above fired
+    ASSERT_TRUE(acquired != nullptr);
+    EXPECT_TRUE(bool(*acquired));
+    pool.release(acquired);
 }
 
 TEST(ConnPoolTest, AnEmptyPoolRefillsFromTheFactoryOnTheNextAcquire)

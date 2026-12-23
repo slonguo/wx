@@ -10,6 +10,7 @@
 #include <utility>
 #include <chrono>
 #include <stdexcept>
+#include <string>
 
 #include "apps/3rd/sql/mysqlplus.h"
 #include "apps/3rd/loguru.hpp"
@@ -100,7 +101,7 @@ public:
     // since opening a connection is the slow thing here.
     bool populate(size_t size)
     {
-        capacity_ = size; // also the target for salvageLocked()'s refill
+        capacity_ = size; // also the target for salvage()'s refill
         while (true)
         {
             {
@@ -151,7 +152,8 @@ public:
             const auto now = std::chrono::steady_clock::now();
             if (now >= deadline)
             {
-                return salvageLocked();
+                lock.unlock();
+                return salvage();
             }
             // +1ms ceiling: duration_cast truncates, and stealing up to a
             // millisecond from the advertised acquire timeout is not free
@@ -160,7 +162,8 @@ public:
                 std::chrono::milliseconds(1);
             if (!cv_.wait_for(lock, remaining, [this] { return !pool_.empty(); }))
             {
-                return salvageLocked();
+                lock.unlock();
+                return salvage();
             }
 
             Resource resource = pool_.front();
@@ -203,10 +206,11 @@ public:
             // eating corpses: one per acquire, so a pool full of them during
             // an outage drains a connection at a time instead of all ten in
             // the first call, and the survivors are still there to be
-            // replaced once the DB is back. salvageLocked() gets the last
-            // shot: a stranded slot, a full refill if the DB became
-            // reachable again, or the usual throw.
-            return salvageLocked();
+            // replaced once the DB is back. salvage() gets the last shot: a
+            // stranded slot, a full refill if the DB became reachable
+            // again, or the usual throw.
+            lock.unlock();
+            return salvage();
         }
     }
 
@@ -257,91 +261,126 @@ private:
     // An expired weak_ptr means the last shared_ptr is gone, so the
     // resource itself is already destructed - there is no connection left
     // to hand out, only a slot to account for. Caller holds mutex_.
-    void pruneExpiredLocked()
+    size_t pruneExpiredLocked()
     {
+        size_t pruned = 0;
         for (auto it = borrowed_.begin(); it != borrowed_.end();)
         {
             if (it->expired())
             {
                 it = borrowed_.erase(it);
+                ++pruned;
             }
             else
             {
                 ++it;
             }
         }
+        return pruned;
     }
 
-    // Take back a borrowed resource that nobody holds any more: a borrower
-    // that died without releasing it used to drain the pool permanently.
-    // Caller holds mutex_.
-    Resource salvageLocked()
+    // Take back a borrowed resource that nobody holds any more (a borrower
+    // that died without releasing it used to drain the pool permanently) and
+    // refill the pool when the database becomes reachable again.
+    //
+    // No factory call may run while mutex_ is held: opening a connection can
+    // block for the connect timeout, and doing it under the pool lock parks
+    // release()/counts()/other borrowers behind a dead database. Reclaiming
+    // expired entries and taking an idle resource are pure bookkeeping under
+    // the lock; creating connections happens outside it, with a reservation
+    // (creating_) keeping pool + borrowed + in-flight creations within
+    // capacity_.
+    Resource salvage()
     {
-        for (auto it = borrowed_.begin(); it != borrowed_.end(); ++it)
+        // Anything idle can be taken immediately; prune vanished borrowers
+        // first so their slots are accounted for. Lock released on return.
         {
-            if (!it->expired())
+            unique_lock<mutex> lock(mutex_);
+            const size_t pruned = pruneExpiredLocked();
+            if (pruned > 0)
             {
-                continue; // someone still holds it: never steal that
+                LOG_F(INFO, "reclaimed %zu pooled resource slot(s) whose borrowers vanished without releasing them",
+                      pruned);
             }
-
-            // The borrower vanished without releasing: its last reference
-            // is gone, so the connection is already destructed (the pool
-            // keeps no strong reference on purpose - it would only extend
-            // the corpse's life). Recreate the slot; one per acquire, the
-            // refill below can bring back the rest.
-            LOG_F(INFO, "the borrower of a pooled resource vanished without releasing it");
-            borrowed_.erase(it);
-            try
+            if (!pool_.empty())
             {
-                Resource replacement = make();
-                if (!replacement || !static_cast<bool>(*replacement))
-                {
-                    throw ConnectionAllocationFail();
-                }
-                borrowed_.insert(replacement);
-                return replacement;
-            }
-            catch (const std::exception &e)
-            {
-                // flattened to ConnectionPoolFull because that is what the
-                // caller can act on, but the two failures are different
-                // problems and the log keeps them apart
-                LOG_F(ERROR, "could not replace a lost resource: %s", e.what());
-                throw ConnectionPoolFull();
+                Resource resource = pool_.front();
+                pool_.pop_front();
+                borrowed_.insert(resource);
+                return resource;
             }
         }
 
-        // Nothing was salvageable. Last resort before declaring the pool
-        // full: the DB may have only just become reachable again (a restart
-        // drains the pool - every corpse gets dropped at hand-off), so try
-        // to refill it to capacity from the factory right now. One refill
-        // heals the whole pool instead of trickling back one connection per
-        // acquire; a still-unreachable DB fails the first creation and
-        // breaks immediately.
-        while (factory_ && pool_.size() + borrowed_.size() < capacity_)
+        // Nothing idle. Refill toward capacity from the factory, one reserved
+        // slot at a time and outside the lock. A single acquire heals the
+        // whole pool after an outage; a still-unreachable database fails the
+        // first creation and stops immediately (one bad slot per acquire).
+        bool createdAny = false;
+        while (true)
         {
-            try
             {
-                Resource fresh = factory_();
-                if (!fresh || !static_cast<bool>(*fresh))
+                unique_lock<mutex> lock(mutex_);
+                pruneExpiredLocked();
+                if (pool_.size() + borrowed_.size() + creating_ >= capacity_)
                 {
                     break;
                 }
-                pool_.push_back(std::move(fresh));
+                ++creating_;
+            }
+
+            Resource fresh;
+            bool ok = false;
+            std::string failReason;
+            try
+            {
+                fresh = make();
+                ok = fresh && static_cast<bool>(*fresh);
+                if (!ok)
+                {
+                    fresh.reset();
+                }
             }
             catch (const std::exception &e)
             {
-                LOG_F(ERROR, "could not refill the pool: %s", e.what());
+                failReason = e.what();
+            }
+
+            {
+                unique_lock<mutex> lock(mutex_);
+                --creating_;
+                if (ok)
+                {
+                    pool_.push_back(fresh);
+                    createdAny = true;
+                }
+            }
+            if (!ok)
+            {
+                if (!failReason.empty())
+                {
+                    // the two failures are different problems; the caller
+                    // still gets ConnectionPoolFull below but the log keeps
+                    // them apart
+                    LOG_F(ERROR, "could not refill the pool: %s", failReason.c_str());
+                }
                 break;
             }
         }
-        if (!pool_.empty())
+
         {
-            Resource resource = pool_.front();
-            pool_.pop_front();
-            borrowed_.insert(resource);
-            LOG_F(INFO, "refilled the pool after an outage and handed out a fresh resource");
-            return resource;
+            unique_lock<mutex> lock(mutex_);
+            pruneExpiredLocked();
+            if (!pool_.empty())
+            {
+                Resource resource = pool_.front();
+                pool_.pop_front();
+                borrowed_.insert(resource);
+                if (createdAny)
+                {
+                    LOG_F(INFO, "refilled the pool after an outage and handed out a fresh resource");
+                }
+                return resource;
+            }
         }
 
         if (!factory_)
@@ -355,10 +394,11 @@ protected:
     factory_type factory_;
     deque<Resource> pool_;
     // weak on purpose: an expired entry *is* "the borrower vanished", no
-    // reference counting to guess with; pruneExpiredLocked()/salvageLocked()
+    // reference counting to guess with; pruneExpiredLocked()/salvage()
     // recover the slots
     set<weak_type, owner_less<weak_type>> borrowed_;
     size_t capacity_ = 0; // what populate() last aimed for; refill target
+    size_t creating_ = 0; // slots reserved for factory calls in flight
     mutex mutex_;
     condition_variable cv_;
     std::chrono::milliseconds acquireTimeout_{kAcquireTimeout};
