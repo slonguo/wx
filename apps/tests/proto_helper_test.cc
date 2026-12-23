@@ -216,6 +216,23 @@ TEST(ProtoHelperTest, ValidLoginReqAcceptsAGoodRequest)
     EXPECT_TRUE(validLoginReq(&req));
 }
 
+TEST(ProtoHelperTest, RedactCredentialsForLogStripsTokensAtAnyDepth)
+{
+    // tokens are credentials since the HMAC work; what reaches the log may
+    // not be replayable (docs/issues.md issue 1). The password-login branch
+    // carries md5(password) in the same header.token field.
+    LoginReq req = makeLoginReq("alex");
+    ASSERT_FALSE(req.header().token().empty());
+
+    redactCredentialsForLog(&req);
+
+    EXPECT_TRUE(req.header().token().empty());
+    // the shape of the request survives - only the keys are gone
+    EXPECT_EQ("alex", req.header().user_name());
+    EXPECT_FALSE(req.sign().empty());
+    EXPECT_FALSE(req.device_info().device_name().empty());
+}
+
 TEST(ProtoHelperTest, ValidAdminReqRoundTripsAndRejectsTampering)
 {
     const uint64_t stamp = utils::NowSec();

@@ -53,6 +53,11 @@ bool validLoginReq(const LoginReq *req);
 string adminSign(const string &cmd, const string &f1, const string &f2, uint64_t stamp);
 bool validAdminReq(const AdminReq *req);
 
+// clear every string field named "token" at any depth, in place, for the
+// **copy** that goes to the log - tokens are credentials since the HMAC
+// work and must not reach the log file replayable (docs/issues.md issue 1)
+void redactCredentialsForLog(google::protobuf::Message *msg);
+
 } // namespace login
 
 #endif

@@ -6,6 +6,10 @@
 #include <memory>
 #include <mutex>
 
+#include <google/protobuf/descriptor.h>
+#include <google/protobuf/message.h>
+#include <google/protobuf/util/json_util.h>
+
 #include "apps/3rd/json.hpp"
 #include "apps/3rd/loguru.hpp"
 #include "apps/3rd/md5.hpp"
@@ -70,10 +74,15 @@ LoginServiceImpl::LoginServiceImpl(IDao &dao, Hub &hub)
 
 string LoginServiceImpl::jsonForLog(const google::protobuf::Message &msg) const
 {
+    // redact on a copy: the handler still holds the real request, only what
+    // reaches the log is stripped of token fields (see proto_helper)
+    std::unique_ptr<google::protobuf::Message> copy(msg.New());
+    copy->CopyFrom(msg);
+    redactCredentialsForLog(copy.get());
     string out;
-    if (!MessageToJsonString(msg, &out, options).ok())
+    if (!MessageToJsonString(*copy, &out, options).ok())
     {
-        out = msg.DebugString();
+        out = copy->DebugString();
     }
     return out;
 }

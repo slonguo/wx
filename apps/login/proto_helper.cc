@@ -1,4 +1,6 @@
 #include "proto_helper.hpp"
+#include <google/protobuf/descriptor.h>
+#include <google/protobuf/message.h>
 #include "apps/utils/time.hpp"
 #include "apps/utils/strings.hpp"
 #include "apps/3rd/md5.hpp"
@@ -205,6 +207,36 @@ bool validAdminReq(const AdminReq *req)
     return BasicSession::Instance().ValidSign(
                req->cmd() + req->f1() + req->f2() + ts(stamp), req->header().token()) &&
            BasicSession::Instance().ValidStamp(stamp);
+}
+
+void redactCredentialsForLog(google::protobuf::Message *msg)
+{
+    // since the HMAC work (docs/issues.md issue 1) the token fields of these
+    // requests are credentials: a login token in the log is replayable until
+    // it expires, the register and password-login token carries
+    // md5(password), the admin token signs every admin command. Logs keep
+    // the shape of a request, never the keys - every string field named
+    // "token", at any depth, is cleared before anything is serialized.
+    // (No repeated credential field exists today; if one appears, extend
+    // this loop.)
+    const google::protobuf::Descriptor *d = msg->GetDescriptor();
+    const google::protobuf::Reflection *r = msg->GetReflection();
+    for (int i = 0; i < d->field_count(); ++i)
+    {
+        const google::protobuf::FieldDescriptor *f = d->field(i);
+        if (f->is_repeated())
+        {
+            continue;
+        }
+        if (f->cpp_type() == google::protobuf::FieldDescriptor::CPPTYPE_STRING && f->name() == "token")
+        {
+            r->ClearField(msg, f);
+        }
+        else if (f->cpp_type() == google::protobuf::FieldDescriptor::CPPTYPE_MESSAGE && r->HasField(*msg, f))
+        {
+            redactCredentialsForLog(r->MutableMessage(msg, f));
+        }
+    }
 }
 
 } // namespace login

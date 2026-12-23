@@ -155,7 +155,7 @@
 * 用户注册后，会返回 `token`，在随后的操作中，都会带着 `token` 来操作。但是不同的操作对 `token` 的安全等级不尽相同，因此对同一 `token` 也可能有不同的等级的鉴定。理想的方式是加密了些关键参数（如时间戳、系统类型），在需要调整安全等级时，虽然数据库没存储具体值，但是可以根据相关字段反解或合成，无需单独存储。（见上面对 `CommonHeaderReq` 的说明）。
 * 用户输入校验，对注册和请求做签名校验（见上面说明）。对每个具体字段的长度，大小，格式等，这里没有做校验，后续可以参考 `Envoy` 的 [proto-gen-validate](https://github.com/envoyproxy/protoc-gen-validate)。
 * 可考虑添加 `gRPC` 框架中的[健康检查](https://github.com/grpc/grpc/issues/13962)和拦截器，目前这两者处于 `experimental` 状态 ？
-* 由于对配置项添加了脱敏处理（`to_json`），打印日志时不会打出具体的 `MySQL` 账号密码等配置。
+* 由于对配置项添加了脱敏处理（`to_json`），打印日志时不会打出具体的 `MySQL` 账号密码等配置；请求日志同样会抹掉所有 `token` 字段（副本上清除）——自 HMAC 鉴权上线后 `header.token` 就是可重放的凭证、密码登录分支里它载着 `md5(密码)`，日志只能留请求的形状，不能留钥匙（见 docs/issues.md 问题 1）。
 * `SQL` 操作尽量模版化，用 `prepared statement`，目前所选的依赖包里，`prepared statement` 对查询操作结果 `fetch` 似乎有点问题( `exec` 操作没问题，所以写操作都可以用 `prepared statement`)，所以就直接用了 `query`。不过由于当前的查询参数都是`userName` 或 `phoneNumber`, 模式容易鉴定，所以问题不大。实验中的 `MySql` 依赖是基于官方接口的现代 `C++` 包装， 生产环境可改成支持 `ORM` 操作的依赖。
 * 操作都是线程安全，资源管理上也都采用智能指针和 `RAII` 方式避免内存泄漏。
 
