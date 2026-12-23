@@ -220,23 +220,25 @@ void redactCredentialsForLog(google::protobuf::Message *msg)
     // it expires, the register and password-login token carries
     // md5(password), the admin token signs every admin command. Logs keep
     // the shape of a request, never the keys - every string field named
-    // "token", at any depth, is cleared before anything is serialized.
-    // (No repeated credential field exists today; if one appears, extend
-    // this loop.)
+    // "token", at any depth, repeated or not (ClearField empties a
+    // repeated field too), is cleared before anything is serialized.
+    // Repeated message fields are skipped - they are asserted credential-
+    // free by ProtoHelperTest.CredentialNamedFieldsStayWithinTheRedaction
+    // Scheme; a proto change that puts a credential-ish name anywhere that
+    // loop cannot reach fails that test rather than leaking quietly. A
+    // deliberate choice: phone_number stays in the log - identifying the
+    // user is what request logs are for; revisit if PII policy tightens.
     const google::protobuf::Descriptor *d = msg->GetDescriptor();
     const google::protobuf::Reflection *r = msg->GetReflection();
     for (int i = 0; i < d->field_count(); ++i)
     {
         const google::protobuf::FieldDescriptor *f = d->field(i);
-        if (f->is_repeated())
-        {
-            continue;
-        }
         if (f->cpp_type() == google::protobuf::FieldDescriptor::CPPTYPE_STRING && f->name() == "token")
         {
             r->ClearField(msg, f);
         }
-        else if (f->cpp_type() == google::protobuf::FieldDescriptor::CPPTYPE_MESSAGE && r->HasField(*msg, f))
+        else if (f->cpp_type() == google::protobuf::FieldDescriptor::CPPTYPE_MESSAGE && !f->is_repeated() &&
+                 r->HasField(*msg, f))
         {
             redactCredentialsForLog(r->MutableMessage(msg, f));
         }

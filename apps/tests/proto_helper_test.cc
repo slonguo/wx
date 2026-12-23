@@ -3,9 +3,13 @@
 // generators the admin `mock` command and login_client feed to the server.
 
 #include <cstdint>
+#include <set>
+#include <sstream>
 #include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
+#include <google/protobuf/descriptor.h>
 #include <google/protobuf/util/json_util.h>
 
 #include "apps/3rd/json.hpp"
@@ -262,6 +266,74 @@ TEST(ProtoHelperTest, RedactCredentialsForLogStripsTokensAtAnyDepth)
     EXPECT_EQ("alex", req.header().user_name());
     EXPECT_FALSE(req.sign().empty());
     EXPECT_FALSE(req.device_info().device_name().empty());
+}
+
+TEST(ProtoHelperTest, CredentialNamedFieldsStayWithinTheRedactionScheme)
+{
+    // the redactor clears string fields named "token" (repeated included)
+    // and recurses into singular messages. Any credential-shaped field a
+    // future proto change puts **outside** that reach must fail here rather
+    // than leak into the log quietly.
+    // "sign" is deliberately not credentialish on its own: a stale sign
+    // without its (cleared) token replays nothing.
+    using google::protobuf::Descriptor;
+    using google::protobuf::FieldDescriptor;
+
+    std::vector<const Descriptor *> stack{
+        RegisterReq::descriptor(),   RegisterResp::descriptor(),
+        LoginReq::descriptor(),      LoginResp::descriptor(),
+        LogoutReq::descriptor(),     LogoutResp::descriptor(),
+        UpdateBasicInfoReq::descriptor(), UpdateBasicInfoResp::descriptor(),
+        AdminReq::descriptor(),      AdminResp::descriptor(),
+    };
+    std::set<const Descriptor *> seen;
+    std::vector<string> violations;
+    while (!stack.empty())
+    {
+        const Descriptor *d = stack.back();
+        stack.pop_back();
+        if (!seen.insert(d).second)
+        {
+            continue;
+        }
+        for (int i = 0; i < d->field_count(); ++i)
+        {
+            const FieldDescriptor *f = d->field(i);
+            const string n(f->name());
+            const bool credentialish = n.find("token") != string::npos ||
+                                       n.find("secret") != string::npos ||
+                                       n.find("password") != string::npos ||
+                                       n.find("passwd") != string::npos ||
+                                       n.find("credential") != string::npos;
+            if (!credentialish)
+            {
+                if (f->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE)
+                {
+                    stack.push_back(f->message_type());
+                }
+                continue;
+            }
+            const string path = string(d->full_name()) + "." + n;
+            if (f->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE)
+            {
+                violations.push_back(path + ": credential-named MESSAGE field - the "
+                                       "redactor cannot recurse into repeated messages; "
+                                       "extend it and this test together");
+            }
+            else if (n != "token")
+            {
+                violations.push_back(path + ": credential-named string the redactor "
+                                       "does not clear by name");
+            }
+        }
+    }
+    std::ostringstream joined;
+    for (const auto &v : violations)
+    {
+        joined << "\n  " << v;
+    }
+    EXPECT_TRUE(violations.empty()) << "credential-named fields outside the redaction scheme:"
+                                    << joined.str();
 }
 
 TEST(ProtoHelperTest, ValidAdminReqRoundTripsAndRejectsTampering)
