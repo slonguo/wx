@@ -63,7 +63,10 @@ void AdminHandlers::mockData(string subOp, string userName, AdminResp *resp)
 {
     auto it = mockHandlers.find(subOp);
     if (it == mockHandlers.end())
+    {
+        SetAdminResp(resp, RespCode::Invalid_Subcommand_Or_Data);
         return;
+    }
 
     if (!utils::isAlphaNum(userName))
     {

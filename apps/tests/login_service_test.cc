@@ -1100,6 +1100,14 @@ TEST_F(LoginServiceTest, AdminMockProducesRequestsTheServerAccepts)
         },
         makeAdminReq("mock", "login", "not a user name"));
     EXPECT_EQ(RespCode::Invalid_Subcommand_Or_Data, codeOf(bad));
+
+    // an unknown mock subcommand must be reported, not silently accepted
+    auto unknown = call<AdminReq, AdminResp>(
+        [this](grpc::ClientContext *ctx, const AdminReq &req, AdminResp *out) {
+            return stub_->AdminOp(ctx, req, out);
+        },
+        makeAdminReq("mock", "nope", "alex"));
+    EXPECT_EQ(RespCode::Invalid_Subcommand_Or_Data, codeOf(unknown));
 }
 
 TEST_F(LoginServiceTest, TwoUsersMayBeConnectedAtTheSameTime)

@@ -271,7 +271,7 @@
 
 ### 测试
 
-* 自动化测试（`bazel test //...`，或 `make test`）：10 个 `cc_test` 目标、141 个用例，
+* 自动化测试（`bazel test //...`，或 `make test`）：10 个 `cc_test` 目标、177 个用例，
   用系统包 `gtest`（`//third_party:gtest{,_main}`），**不需要数据库**
   * 纯逻辑单测：`strings`（token 编解码/填充/裁剪/随机数，以及作为 SQL 入口护栏的
     `isAlphaNum`/`isNum` 对空串与高字节输入的判定）、`md5`、`bin2ascii`、
@@ -494,7 +494,7 @@ cmds={login,register,update,logout}, use admin tool to generate JSON data.
 * `MariaDB Connector/C`（`mariadb-libs`）不支持 `MySQL` 8 默认的 `caching_sha2_password` 认证插件，服务端需退回 `mysql_native_password`。且当前本地 `mysql:8` 镜像已解析为 8.4.x，其中 `--default-authentication-plugin` 选项已被移除（替代项是 `--authentication-policy`），而 `mysql_native_password` 插件在 8.4 默认禁用（`--mysql-native-password` 默认 `OFF`）—— 直接设 `--authentication-policy=mysql_native_password` 会报 `Option --authentication-policy is set to an invalid value` 导致 `mysqld` 启动失败（崩溃循环还会把数据卷留成半初始化状态，需 `docker compose down -v` 重建）。`docker-compose.yaml` 最终写法：`command: --mysql-native-password=ON --authentication-policy=mysql_native_password`；
 * `Arch` 上 `grpc_cpp_plugin` 位于 `/usr/bin/grpc_cpp_plugin`（`apis/BUILD` 的 `genrule` 引用的是这个路径）；
 * `Arch` 的 `libgrpc++.so` 把 `absl` 静态链入自身，但生成代码（`.pb.cc`/`.grpc.pb.cc` 的内联模板）直接引用 `absl::*`/`utf8_range` 符号，链接期出现大量未定义引用：`third_party/BUILD` 的 `linkopts` 由 `pkg-config --libs protobuf grpc++ grpc` 生成完整闭包；
-* 旧的 `apis/cpp` 生成文件会被 `protobuf` 36 的运行时版本校验拒绝，且引用 `gRPC` 1.27 的内部头 `grpcpp/impl/codegen/*`，必须用当前工具链 `make proto` 重新生成并入库；
+* 旧的 `apis/cpp` 生成文件会被 `protobuf` 36 的运行时版本校验拒绝，且引用 `gRPC` 1.27 的内部头 `grpcpp/impl/codegen/*`；现已改由 `apis/BUILD` 的 `genrule` 在构建时用当前工具链的 `protoc`/`grpc_cpp_plugin` 现生成，生成代码不再入库（见上文“代码组织”）；
 * `protobuf` 36：`JsonPrintOptions::always_print_primitive_fields` 更名为 `always_print_fields_with_no_presence`；`JsonStringToMessage` 改为返回 `absl::Status`（用 `code()`/`message()`，不再是 `error_code()`/`error_message()`，注意与 `grpc::Status` 区分）；
 * `gRPC` 1.84 时代 `<grpc++/grpc++.h>` 兼容头和 `grpc::string` 已不可用，改用 `<grpcpp/grpcpp.h>` 和 `std::string`；
 * 老测试自身的小问题借机修复：`test-json` 对缺失字段 `get<int>()` 会抛 `type_error.302` 直接 abort（用旧版 3.7.3 头文件同样复现，属老 bug），已加 `try/catch`；`test-mysql` 中 `update person set avatar = floor(rand()*10)` 是故意的随机改数，非幂等属预期。

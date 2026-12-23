@@ -406,9 +406,9 @@ TEST(ConnPoolTest, AnEmptyPoolRefillsFromTheFactoryOnTheNextAcquire)
 
 TEST(ConnPoolTest, SalvageStillRefusesToStealFromALivingBorrower)
 {
-    // Only borrowed entries with use_count()==1 are salvageable, so an
-    // exhausted pool whose connections are all really in use must still
-    // report the pool as full rather than double-allocate.
+    // Only borrowed entries whose borrower vanished (the weak_ptr expired)
+    // are salvageable, so an exhausted pool whose connections are all really
+    // in use must still report the pool as full rather than double-allocate.
     TestPool pool(2);
     Conn a = pool.get();
     Conn b = pool.get();

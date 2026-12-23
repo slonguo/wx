@@ -457,8 +457,8 @@ public:
         // Move the handle out before handing it back: once the pool can see
         // the connection another thread may borrow it immediately, and this
         // guard must not still be holding it at that point. The pool's
-        // "nobody holds this any more" salvage check keys off exactly this
-        // reference count, so the order matters.
+        // "borrower is gone" salvage check keys off the weak_ptr expiring,
+        // i.e. no strong reference left, so the order matters.
         typename Pool::value_type conn = std::move(conn_);
         if (conn)
         {
