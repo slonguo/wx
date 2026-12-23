@@ -109,6 +109,14 @@ public:
             return false;
         }
         registerInfo_[userName] = req->device_info().device_name();
+        if (lostRegisterRaceOnce_)
+        {
+            // one-shot "lost the race": the rows are there (the winner
+            // committed them) yet our insert reports failure - what a
+            // duplicate-key rollback looks like to the service
+            lostRegisterRaceOnce_ = false;
+            return false;
+        }
         return true;
     }
 
@@ -329,6 +337,12 @@ public:
         std::lock_guard<std::mutex> g(mutex_);
         failReconcile_ = v;
     }
+    // next AddRegisterInfo: write the rows, then fail (see above)
+    void setLostRegisterRaceOnce()
+    {
+        std::lock_guard<std::mutex> g(mutex_);
+        lostRegisterRaceOnce_ = true;
+    }
     void setFailAddLoginInfo(bool v)
     {
         std::lock_guard<std::mutex> g(mutex_);
@@ -462,6 +476,7 @@ private:
     uint64_t nextRowId_ = 1;
     int failRegisterAt_ = 0; // 1 secure, 2 basic, 3 register
     bool failReconcile_ = false;
+    bool lostRegisterRaceOnce_ = false;
     bool failAddLoginInfo_ = false;
     bool failGetUserLastLoginInfo_ = false;
     bool failUpdateUserBasicInfo_ = false;

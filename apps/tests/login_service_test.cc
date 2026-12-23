@@ -929,6 +929,32 @@ TEST_F(LoginServiceTest, RegisterFailureAtAnyTableLeavesNoHalfUser)
     }
 }
 
+TEST_F(LoginServiceTest, LosingAConcurrentRegisterRaceIsNotBlamedOnTheDatabase)
+{
+    // two registrations of the same name race: both pass the existence
+    // checks, the unique key lets one through and the loser's insert fails
+    // with rows now standing - that is Already_Registered, not a database
+    // failure (the fake replays the winner: rows written, our call reports
+    // failure)
+    dao_->setLostRegisterRaceOnce();
+    auto resp = call<RegisterReq, RegisterResp>(
+        [this](grpc::ClientContext *ctx, const RegisterReq &req, RegisterResp *out) {
+            return stub_->Register(ctx, req, out);
+        },
+        makeRegisterReq("alex", "15512345678"));
+
+    EXPECT_EQ(RespCode::User_Already_Registered, codeOf(resp));
+    ASSERT_TRUE(dao_->secureOf("alex").has_value());
+
+    // and the next attempt sees it through the ordinary existence check
+    auto again = call<RegisterReq, RegisterResp>(
+        [this](grpc::ClientContext *ctx, const RegisterReq &req, RegisterResp *out) {
+            return stub_->Register(ctx, req, out);
+        },
+        makeRegisterReq("alex", "15512345678"));
+    EXPECT_EQ(RespCode::User_Already_Registered, codeOf(again));
+}
+
 TEST_F(LoginServiceTest, StartupReconcileClosesOrphanedLoginRows)
 {
     // the crash shape: a session that opened its login row and died before

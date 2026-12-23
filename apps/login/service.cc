@@ -152,8 +152,23 @@ Status LoginServiceImpl::doRegister([[maybe_unused]] ServerContext *ctx, const R
     LOG_F(INFO, "phone number %s and user name %s not registered, start registering...", phoneNumber.c_str(), userName.c_str());
     if (!dao_.AddRegisterInfo(req))
     {
-        LOG_F(INFO, "internal db op failed.request:\n%s", jsonP.c_str());
-        SetCommonHeaderResp(header, RespCode::Internal_DB_Error);
+        // two different meanings land here and they deserve different
+        // answers: the database failed (nothing was written), or a
+        // concurrent registration of the same user/phone won - the unique
+        // keys rejected this insert and the TransactionGuard rolled it
+        // back while the winner's rows stand. Ask which one it was instead
+        // of blaming the database for the race.
+        UserSecureInfo raced;
+        if (dao_.GetUserSecureInfo(userName, raced) || dao_.GetUserSecureInfoByPhone(phoneNumber, raced))
+        {
+            LOG_F(INFO, "register race lost: %s was registered concurrently", userName.c_str());
+            SetCommonHeaderResp(header, RespCode::User_Already_Registered);
+        }
+        else
+        {
+            LOG_F(INFO, "internal db op failed.request:\n%s", jsonP.c_str());
+            SetCommonHeaderResp(header, RespCode::Internal_DB_Error);
+        }
         resp->mutable_header()->CopyFrom(header);
         return Status::OK;
     }
