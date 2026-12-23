@@ -22,6 +22,7 @@ import hmac
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -33,12 +34,19 @@ BIN = "bazel-bin/apps"
 ENDPOINT = "127.0.0.1:12345"
 HOST, PORT = ENDPOINT.split(":")
 
-# the smoke run is the trusted side: it holds server.json, so it can re-sign
-# payloads the way the (mock) tooling does. A client without this secret
-# cannot forge a sign any more - that is docs/issues.md issue 1's fix.
-with open("confs/server.json") as _f:
-    AUTH_SECRET = json.load(_f)["auth"]["token_secret"]
-# this run drives everything off confs/server.json; an inherited
+# the repo ships no usable signing secret (the demo value that used to sit
+# in confs/server.json is in git history - public, so the server now
+# refuses to start on it too). This run is the trusted side, so it mints a
+# fresh random secret into a scratch config; every re-sign here uses the
+# same secret the server boots with. A client without it cannot forge a
+# sign - that is docs/issues.md issue 1's fix.
+AUTH_SECRET = secrets.token_hex(16)
+SMOKE_CFG = "/tmp/wx-v2-smoke-server.json"
+_cfg = json.load(open("confs/server.json"))
+_cfg["auth"] = {"token_secret": AUTH_SECRET, "token_ttl_sec": 86400}
+with open(SMOKE_CFG, "w") as _f:
+    json.dump(_cfg, _f)
+# this run drives everything off the scratch config; an inherited
 # WX_AUTH_SECRET would silently switch the server's key and make the
 # python-side re-signing disagree
 os.environ.pop("WX_AUTH_SECRET", None)
@@ -47,10 +55,10 @@ os.environ.pop("WX_AUTH_SECRET", None)
 MT_LOGIN_SUCCEED, MT_USER_INFO, MT_LOGOUT, MT_KICKED_OUT, MT_BROADCAST = 1, 2, 3, 4, 5
 
 
-def run(binary, lines, timeout=30):
+def run(binary, lines, timeout=30, extra_args=None):
     inp = "\n".join(lines) + "\n"
-    p = subprocess.run([f"{BIN}/{binary}", ENDPOINT], input=inp, capture_output=True,
-                       text=True, timeout=timeout)
+    p = subprocess.run([f"{BIN}/{binary}", ENDPOINT] + (extra_args or []), input=inp,
+                       capture_output=True, text=True, timeout=timeout)
     return p.stdout + p.stderr
 
 
@@ -102,7 +110,7 @@ class Session:
 
 def admin_result(lines):
     """Run login-admin and return its parsed `[body]` payload (JSON)."""
-    out = run("login-admin", lines)
+    out = run("login-admin", lines, extra_args=[SMOKE_CFG])
     body = out.split("[body]", 1)
     if len(body) < 2:
         sys.exit(f"no [body] for `{' '.join(lines)}`:\n{out}")
@@ -184,7 +192,7 @@ kill_stray_servers()
 time.sleep(0.5)
 SERVER_LOG = "/tmp/wx-v2-smoke-server.log"
 _srvlog = open(SERVER_LOG, "w")
-server = subprocess.Popen([f"{BIN}/login-server", "confs/server.json"],
+server = subprocess.Popen([f"{BIN}/login-server", SMOKE_CFG],
                           stdout=_srvlog, stderr=subprocess.STDOUT)
 print(f"server log: {SERVER_LOG}")
 sessions = []
@@ -232,7 +240,7 @@ try:
     record = admin_result([f"getuser {user}"])
     check("update persisted to the db", record["avatar"] == upd["info"]["avatar"], str(record))
 
-    out = run("login-admin", ["broadcast hello-from-smoke"])
+    out = run("login-admin", ["broadcast hello-from-smoke"], extra_args=[SMOKE_CFG])
     check("broadcast ok", code_of(out) == 0)
     check("broadcast is pushed to the open stream", session.wait_for("hello-from-smoke")
           and session.wait_for(rf"msg_type\D*{MT_BROADCAST}\b"))
@@ -254,7 +262,7 @@ try:
           shown["auth"]["token_secret"] == "***hidden***"
           and AUTH_SECRET not in json.dumps(shown))
 
-    out = run("login-admin", ['config set {"kick_mode":2}'])
+    out = run("login-admin", ['config set {"kick_mode":2}'], extra_args=[SMOKE_CFG])
     check("config set kick-new accepted", code_of(out) == 0)
 
     # user_login_tab no longer has a unique (user_name, login_time), so two
@@ -268,7 +276,7 @@ try:
     intruder.send(f"login {compact(mock('login', user))}")
     check("kick-new refuses the second login", intruder.wait_for(r"code\D*3\b"))
 
-    out = run("login-admin", ['config set {"kick_mode":1}'])
+    out = run("login-admin", ['config set {"kick_mode":1}'], extra_args=[SMOKE_CFG])
     check("config set kick-old accepted", code_of(out) == 0)
     time.sleep(0.2)
 
@@ -345,7 +353,7 @@ try:
             last_out = ""
             deadline = time.time() + 60  # MySQL 8 takes a few seconds to come back
             while time.time() < deadline:
-                out = run("login-admin", [f"getuser {user}"], timeout=15)
+                out = run("login-admin", [f"getuser {user}"], timeout=15, extra_args=[SMOKE_CFG])
                 if '"user_name"' in out and user in out:
                     healed = True
                     break
@@ -362,23 +370,29 @@ try:
                 print("  server log tail:\n    " + "\n    ".join(tail))
 
     # --- fail closed: no usable secret must mean no server --------------------
-    # docs/issues.md issue 1 review: the placeholder secret is public (it is
-    # in the source), so starting with it would turn the server into a
-    # signing oracle for anyone who cloned the repo.
-    bad_cfg = "/tmp/wx-v2-smoke-noauth.json"
-    noauth = json.loads(open("confs/server.json").read())
-    noauth.pop("auth", None)
-    with open(bad_cfg, "w") as f:
-        json.dump(noauth, f)
-    p = subprocess.Popen([f"{BIN}/login-server", bad_cfg],
-                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    try:
-        refused_rc = p.wait(timeout=30)
-    except subprocess.TimeoutExpired:
-        p.kill()
-        refused_rc = 0  # it stayed up: that is the failure
-    check("server refuses to start without a secret", refused_rc != 0,
-          f" exit={refused_rc}")
+    # docs/issues.md issue 1 review. Two shapes of "unusable": no auth block
+    # at all, and the demo secret that shipped in confs/server.json - it is
+    # in git history, so it is public like the placeholder, and a deployment
+    # left on it is a signing oracle on the open network.
+    base_cfg = json.load(open("confs/server.json"))
+    refusals = []
+    noauth = dict(base_cfg)
+    refusals.append(("no auth block", dict(noauth)))
+    demo = dict(base_cfg)
+    demo["auth"] = {"token_secret": "wx-v2-poc-shared-secret", "token_ttl_sec": 86400}
+    refusals.append(("the committed demo secret", demo))
+    for label, cfg in refusals:
+        bad_cfg = "/tmp/wx-v2-smoke-noauth.json"
+        with open(bad_cfg, "w") as f:
+            json.dump(cfg, f)
+        p = subprocess.Popen([f"{BIN}/login-server", bad_cfg],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        try:
+            refused_rc = p.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            refused_rc = 0  # it stayed up: that is the failure
+        check(f"server refuses to start with {label}", refused_rc != 0, f" exit={refused_rc}")
 
     print("\nsmoke test OK")
 finally:

@@ -118,13 +118,13 @@ int main(int argc, char **argv)
         }
     }
     login::BasicSession::Instance().Init(authConf.token_secret, authConf.token_ttl_sec);
-    if (login::BasicSession::Instance().UsingDefaultSecret())
+    if (login::BasicSession::Instance().IsPublicSecret(login::BasicSession::Instance().Secret()))
     {
-        LOG_F(ERROR, "auth.token_secret is unset or the built-in placeholder: set "
-                     "auth.token_secret in %s or the WX_AUTH_SECRET environment "
-                     "variable. Refusing to start - with a public secret anyone "
-                     "could mint tokens and sign admin commands.",
-              configFile.c_str());
+        LOG_F(ERROR, "auth.token_secret is unset, the built-in placeholder, or the "
+                     "demo value that shipped in the repo - all public. Set a private "
+                     "auth.token_secret (config file outside the repo) or the "
+                     "WX_AUTH_SECRET environment variable. Refusing to start: with a "
+                     "public secret anyone could mint tokens and sign admin commands.");
         return -1;
     }
 

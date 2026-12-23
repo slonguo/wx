@@ -5,10 +5,6 @@
     "admin": {
         "kick_mode": 1
     },
-    "auth": {
-        "token_secret": "wx-v2-poc-shared-secret",
-        "token_ttl_sec": 86400
-    },
     "db": {
         "conn":{
             "server": "127.0.0.1",

@@ -17,6 +17,9 @@ using std::to_string;
 // 1). Running with it is a config bug worth a startup warning, not a
 // startup failure - this is a POC whose default must stay runnable.
 constexpr const char *kDefaultAuthSecret = "poc-insecure-change-me";
+// the demo secret that used to ship in confs/server.json: committed to the
+// repo, therefore just as public as the placeholder - denylisted too
+constexpr const char *kDemoAuthSecret = "wx-v2-poc-shared-secret";
 
 class ISession
 {
@@ -56,6 +59,15 @@ public:
     const string &Secret() const { return secret_; }
     uint64_t TtlSec() const { return ttlSec_; }
     bool UsingDefaultSecret() const { return secret_ == kDefaultAuthSecret; }
+
+    // Secrets that are public because they are written in this repository:
+    // the unset/placeholder default and the demo value that used to ship in
+    // confs/server.json. A server running on either is a signing oracle for
+    // anyone who cloned the repo - refuse to start (docs/issues.md issue 1).
+    static bool IsPublicSecret(const string &secret)
+    {
+        return secret.empty() || secret == kDefaultAuthSecret || secret == kDemoAuthSecret;
+    }
 
     // tokens are keyed with the server secret, not with the user name: the
     // old key (public information) made "forge a token for any user" a
