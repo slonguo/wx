@@ -20,6 +20,7 @@
 #include "apps/utils/conn_pool.hpp"
 
 using std::chrono::milliseconds;
+using utils::BasicTransactionGuard;
 using std::shared_ptr;
 using std::weak_ptr;
 using std::make_shared;
@@ -104,6 +105,43 @@ private:
 };
 
 constexpr milliseconds kUnit{20};
+
+// Stand-in for daotk::mysql::connection's transaction surface. The important
+// state is autocommit: setting it off starts the transaction, and only the
+// guard's destructor/commit path is responsible for turning it back on.
+struct FakeTransactionConnection
+{
+    bool set_autocommit(bool enable)
+    {
+        autocommitCalls.push_back(enable);
+        if (!setAutocommitSucceeds)
+        {
+            return false;
+        }
+        autocommit = enable;
+        return true;
+    }
+
+    bool commit()
+    {
+        ++commits;
+        return commitSucceeds;
+    }
+
+    bool rollback()
+    {
+        ++rollbacks;
+        return rollbackSucceeds;
+    }
+
+    bool autocommit = true;
+    bool setAutocommitSucceeds = true;
+    bool commitSucceeds = true;
+    bool rollbackSucceeds = true;
+    int commits = 0;
+    int rollbacks = 0;
+    std::vector<bool> autocommitCalls;
+};
 
 } // namespace
 
@@ -319,6 +357,61 @@ TEST(ConnPoolTest, SalvageStillRefusesToStealFromALivingBorrower)
     Conn b = pool.get();
     EXPECT_THROW(pool.get(), ConnectionPoolFull);
     EXPECT_EQ(2, pool.created());
+}
+
+TEST(TransactionGuardTest, CommitRestoresAutocommitBeforeTheConnectionReturnsToThePool)
+{
+    FakeTransactionConnection conn;
+    {
+        BasicTransactionGuard<FakeTransactionConnection> txn(conn);
+        EXPECT_FALSE(conn.autocommit);
+        txn.commit();
+        EXPECT_EQ(1, conn.commits);
+        EXPECT_EQ(0, conn.rollbacks);
+        EXPECT_TRUE(conn.autocommit) << "pooled connection left with autocommit off";
+    }
+    // the destructor after a successful commit must neither roll back nor
+    // leave the connection in a non-autocommit state
+    EXPECT_EQ(0, conn.rollbacks);
+    EXPECT_TRUE(conn.autocommit);
+    ASSERT_GE(conn.autocommitCalls.size(), 2u);
+    EXPECT_FALSE(conn.autocommitCalls.front());
+    EXPECT_TRUE(conn.autocommitCalls.back());
+}
+
+TEST(TransactionGuardTest, UncommittedScopeRollsBackAndRestoresAutocommit)
+{
+    FakeTransactionConnection conn;
+    {
+        BasicTransactionGuard<FakeTransactionConnection> txn(conn);
+        EXPECT_FALSE(conn.autocommit);
+    }
+    EXPECT_EQ(0, conn.commits);
+    EXPECT_EQ(1, conn.rollbacks);
+    EXPECT_TRUE(conn.autocommit);
+}
+
+TEST(TransactionGuardTest, AFailedCommitStillRollsBackAndRestoresAutocommit)
+{
+    FakeTransactionConnection conn;
+    conn.commitSucceeds = false;
+    {
+        BasicTransactionGuard<FakeTransactionConnection> txn(conn);
+        EXPECT_THROW(txn.commit(), std::runtime_error);
+    }
+    EXPECT_EQ(1, conn.commits);
+    EXPECT_EQ(1, conn.rollbacks);
+    EXPECT_TRUE(conn.autocommit);
+}
+
+TEST(TransactionGuardTest, AFailedSetAutocommitDoesNotStartATransaction)
+{
+    FakeTransactionConnection conn;
+    conn.setAutocommitSucceeds = false;
+    EXPECT_THROW((BasicTransactionGuard<FakeTransactionConnection>(conn)), std::runtime_error);
+    EXPECT_EQ(0, conn.rollbacks);
+    EXPECT_EQ(0, conn.commits);
+    EXPECT_TRUE(conn.autocommit);
 }
 
 TEST(ConnPoolTest, GuardReleasesTheConnectionAtScopeExit)

@@ -450,20 +450,29 @@ using ConnGuard = BasicConnGuard<ConnPool>;
 //
 // Commit on the success path, roll back on every other exit - including a
 // mysqlplus throw - and always put autocommit back before the destructor
-// chain hands the connection to ConnGuard and back into the pool.
-class TransactionGuard
+// chain hands the connection to ConnGuard and back into the pool. That
+// includes the success path: committing ends the transaction but leaves the
+// session's autocommit mode off, and the next borrower on this pooled
+// connection would silently open an uncommitted transaction of its own.
+//
+// Templated on the connection so the commit/rollback + autocommit restoration
+// can be unit tested with a stand-in (daotk::mysql::connection cannot be
+// constructed without a database).
+template <typename Conn>
+class BasicTransactionGuard
 {
 public:
-    explicit TransactionGuard(connection &c) : conn_(c)
+    explicit BasicTransactionGuard(Conn &c) : conn_(c)
     {
         if (!conn_.set_autocommit(false))
         {
             throw std::runtime_error("begin transaction failed");
         }
+        autocommitOff_ = true;
     }
 
-    TransactionGuard(const TransactionGuard &) = delete;
-    TransactionGuard &operator=(const TransactionGuard &) = delete;
+    BasicTransactionGuard(const BasicTransactionGuard &) = delete;
+    BasicTransactionGuard &operator=(const BasicTransactionGuard &) = delete;
 
     // A failed commit is not swallowed: the caller's "it worked" would be a
     // lie, and the destructor still rolls the transaction back.
@@ -478,29 +487,43 @@ public:
             throw std::runtime_error("commit failed");
         }
         active_ = false;
+        restoreAutocommit();
     }
 
-    ~TransactionGuard()
+    ~BasicTransactionGuard()
     {
-        if (!active_)
+        if (active_)
+        {
+            // Runs while an exception may be in flight, so nothing here may throw
+            if (!conn_.rollback())
+            {
+                LOG_F(ERROR, "transaction rollback failed");
+            }
+            active_ = false;
+        }
+        restoreAutocommit();
+    }
+
+private:
+    void restoreAutocommit()
+    {
+        if (!autocommitOff_)
         {
             return;
-        }
-        // Runs while an exception may be in flight, so nothing here may throw
-        if (!conn_.rollback())
-        {
-            LOG_F(ERROR, "transaction rollback failed");
         }
         if (!conn_.set_autocommit(true))
         {
             LOG_F(ERROR, "restoring autocommit failed");
         }
+        autocommitOff_ = false;
     }
 
-private:
-    connection &conn_;
+    Conn &conn_;
     bool active_ = true;
+    bool autocommitOff_ = false;
 };
+
+using TransactionGuard = BasicTransactionGuard<connection>;
 
 } // namespace utils
 
